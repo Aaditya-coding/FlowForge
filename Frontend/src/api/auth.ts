@@ -19,14 +19,26 @@ interface BackendMeResponse {
   };
 }
 
-function getInitials(name: string): string {
-  return name
-    .trim()
-    .split(/\s+/)
-    .map((part) => part[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+export function computeInitials(name: string): string {
+  return (
+    name
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((part) => part[0])
+      .join("")
+      .slice(0, 2)
+      .toUpperCase() || "?"
+  );
+}
+
+function toAuthUser(user: BackendMeResponse["user"]): AuthResult["user"] {
+  return {
+    id: String(user.id),
+    name: user.name,
+    email: user.email,
+    initials: computeInitials(user.name),
+  };
 }
 
 export async function login(email: string, password: string): Promise<AuthResult> {
@@ -38,12 +50,7 @@ export async function login(email: string, password: string): Promise<AuthResult
   setAuthToken(data.token);
   return {
     token: data.token,
-    user: {
-      id: data.user.id,
-      name: data.user.name,
-      email: data.user.email,
-      initials: getInitials(data.user.name),
-    },
+    user: toAuthUser(data.user),
   };
 }
 
@@ -60,23 +67,13 @@ export async function register(
   setAuthToken(data.token);
   return {
     token: data.token,
-    user: {
-      id: data.user.id,
-      name: data.user.name,
-      email: data.user.email,
-      initials: getInitials(data.user.name),
-    },
+    user: toAuthUser(data.user),
   };
 }
 
 export async function getMe(): Promise<AuthResult["user"]> {
   const data = await apiRequest<BackendMeResponse>("/auth/me");
-  return {
-    id: data.user.id,
-    name: data.user.name,
-    email: data.user.email,
-    initials: getInitials(data.user.name),
-  };
+  return toAuthUser(data.user);
 }
 
 export async function logout(): Promise<void> {

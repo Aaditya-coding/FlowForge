@@ -10,7 +10,7 @@ import {
   LoaderCircle,
   Mail,
 } from "lucide-react";
-import { Link, useNavigate } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { forgotPassword } from "./api/auth";
 import { WorkflowCanvas } from "./components";
 import { DocumentMetadata } from "./metadata";
@@ -53,8 +53,8 @@ export default function LoginPage() {
     setErrors({});
     setLoading(true);
     try {
-      await login(email, password);
-      navigate("/app");
+      await login(email, password, remember);
+      navigate(redirectTo, { replace: true });
     } catch (error) {
       setErrors({
         email: error instanceof Error ? error.message : "Sign-in could not be completed.",

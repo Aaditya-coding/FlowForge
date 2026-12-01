@@ -1,3 +1,5 @@
+import type { AuthUser } from "./types";
+
 export const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
 
 let authToken: string | null = null;
