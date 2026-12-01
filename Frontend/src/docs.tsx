@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { Link, NavLink, Outlet, useLocation } from "react-router";
+import { useAuth } from "./product/AuthContext";
 import { PhaseChip, WorkflowMiniDiagram } from "./shared";
 
 const docsGroups = [
@@ -89,6 +90,7 @@ export function DocsLayout() {
   const menuRef = useRef<HTMLButtonElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const location = useLocation();
+  const { isLoggedIn } = useAuth();
   const toc = tocByPath[location.pathname] ?? tocByPath["/docs"];
   const closeDrawer = () => {
     setDrawerOpen(false);
@@ -150,8 +152,8 @@ export function DocsLayout() {
             <input ref={inputRef} id="docs-search" placeholder="Search documentation…" />
             <kbd>⌘ / Ctrl K</kbd>
           </div>
-          <Link to="/signup" className="docs-start-link">
-            Start building <ArrowRight size={14} />
+          <Link to={isLoggedIn ? "/app" : "/signup"} className="docs-start-link">
+            {isLoggedIn ? "Open Dashboard" : "Start building"} <ArrowRight size={14} />
           </Link>
         </div>
       </div>
