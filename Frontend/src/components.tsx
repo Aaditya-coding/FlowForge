@@ -9,6 +9,7 @@ import {
   Braces,
   CalendarClock,
   Check,
+  ChevronDown,
   ChevronRight,
   CircleDot,
   Clock3,
@@ -19,16 +20,20 @@ import {
   Globe2,
   Grip,
   Layers3,
+  LayoutDashboard,
+  LogOut,
   Mail,
   Menu,
   MessageSquare,
   Play,
   RefreshCw,
+  Settings,
   Sheet,
   Sparkles,
   Webhook,
   X,
 } from "lucide-react";
+import { useAuth } from "./product/AuthContext";
 
 const phases = [
   {
@@ -98,8 +103,11 @@ function Chip({ children, dark = false }: { children: ReactNode; dark?: boolean 
 
 export function Navbar() {
   const [open, setOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
+  const userMenuRef = useRef<HTMLDivElement>(null);
   const location = useLocation();
+  const { isLoggedIn, user, signOut } = useAuth();
   const groups = [
     {
       label: "Product",
@@ -126,7 +134,27 @@ export function Navbar() {
       window.removeEventListener("scroll", onScroll);
     };
   }, []);
-  useEffect(() => setOpen(false), [location.pathname]);
+  useEffect(() => {
+    setOpen(false);
+    setUserMenuOpen(false);
+  }, [location.pathname]);
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
+        setUserMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setUserMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [userMenuOpen]);
   const activeGroup = (links: string[][]) =>
     links.some(
       ([, path]) => location.pathname === path || location.pathname.startsWith(`${path}/`),
@@ -182,12 +210,62 @@ export function Navbar() {
           </div>
         </div>
         <div className="hidden items-center gap-2 lg:flex">
-          <Link to="/login" className="button button-ghost">
-            Sign in
-          </Link>
-          <Link to="/signup" className="button button-primary button-small">
-            Start building
-          </Link>
+          {isLoggedIn && user ? (
+            <>
+              <div className="nav-user-wrap" ref={userMenuRef}>
+                <button
+                  type="button"
+                  className="nav-user-button"
+                  onClick={() => setUserMenuOpen((prev) => !prev)}
+                  aria-expanded={userMenuOpen}
+                  aria-haspopup="menu"
+                >
+                  <span className="nav-user-avatar">{user.initials}</span>
+                  <span className="nav-user-name">{user.name}</span>
+                  <ChevronDown size={13} />
+                </button>
+                {userMenuOpen && (
+                  <div className="nav-user-menu" role="menu">
+                    <div className="nav-user-meta">
+                      <strong>{user.name}</strong>
+                      <small>{user.email}</small>
+                    </div>
+                    <Link to="/app" role="menuitem">
+                      <LayoutDashboard size={14} />
+                      Dashboard
+                    </Link>
+                    <Link to="/app/settings" role="menuitem">
+                      <Settings size={14} />
+                      Settings
+                    </Link>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        signOut();
+                      }}
+                    >
+                      <LogOut size={14} />
+                      Sign out
+                    </button>
+                  </div>
+                )}
+              </div>
+              <Link to="/app" className="button button-primary button-small">
+                Dashboard <ArrowRight size={14} />
+              </Link>
+            </>
+          ) : (
+            <>
+              <Link to="/login" className="button button-ghost">
+                Sign in
+              </Link>
+              <Link to="/signup" className="button button-primary button-small">
+                Start building
+              </Link>
+            </>
+          )}
         </div>
         <button
           className="icon-button lg:hidden"
@@ -230,14 +308,41 @@ export function Navbar() {
                 <ChevronRight size={16} />
               </NavLink>
             ))}
-            <div className="grid grid-cols-2 gap-2 pt-3">
-              <Link className="button button-secondary" to="/login">
-                Sign in
-              </Link>
-              <Link className="button button-primary" to="/signup">
-                Start building
-              </Link>
-            </div>
+            {isLoggedIn && user ? (
+              <div className="pt-3">
+                <div className="mobile-user-card">
+                  <span className="nav-user-avatar">{user.initials}</span>
+                  <div>
+                    <strong>{user.name}</strong>
+                    <small>{user.email}</small>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 pt-2">
+                  <Link className="button button-primary" to="/app">
+                    Dashboard
+                  </Link>
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    onClick={() => {
+                      setOpen(false);
+                      signOut();
+                    }}
+                  >
+                    Sign out
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2 pt-3">
+                <Link className="button button-secondary" to="/login">
+                  Sign in
+                </Link>
+                <Link className="button button-primary" to="/signup">
+                  Start building
+                </Link>
+              </div>
+            )}
           </motion.div>
         )}
       </AnimatePresence>
@@ -388,6 +493,7 @@ export function WorkflowCanvas({
 export function Hero() {
   const [replay, setReplay] = useState(0);
   const [prompt, setPrompt] = useState("");
+  const { isLoggedIn } = useAuth();
   const play = () => {
     setReplay((r) => r + 1);
     document.querySelector("#live-demo")?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -409,8 +515,8 @@ export function Hero() {
             monitor, and trust—from your first rule to a fully autonomous agent.
           </p>
           <div className="mt-8 flex flex-wrap justify-center gap-3">
-            <Link className="button button-primary" to="/signup">
-              Start building free <ArrowRight size={16} />
+            <Link className="button button-primary" to={isLoggedIn ? "/app" : "/signup"}>
+              {isLoggedIn ? "Open Dashboard" : "Start building free"} <ArrowRight size={16} />
             </Link>
             <button className="button button-secondary" onClick={play}>
               <Play size={15} fill="currentColor" /> Watch it run

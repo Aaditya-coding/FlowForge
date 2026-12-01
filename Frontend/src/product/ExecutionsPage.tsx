@@ -50,7 +50,7 @@ export function ExecutionsPage() {
 
   useEffect(() => {
     if (!live) return;
-    const timer = window.setInterval(() => void executions.reload(), 5000);
+    const timer = window.setInterval(() => void executions.reload({ silent: true }), 5000);
     return () => window.clearInterval(timer);
   }, [executions.reload, live]);
 

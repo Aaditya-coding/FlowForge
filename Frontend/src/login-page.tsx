@@ -28,7 +28,12 @@ export default function LoginPage() {
   const [providerNotice, setProviderNotice] = useState("");
   const emailRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+  const location = useLocation();
   const { login } = useAuth();
+  const redirectTo =
+    (location.state as { from?: string } | null)?.from?.startsWith("/app")
+      ? (location.state as { from: string }).from
+      : "/app";
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -114,7 +119,10 @@ export default function LoginPage() {
                       id="login-email"
                       type="email"
                       value={email}
-                      onChange={(event) => setEmail(event.target.value)}
+                      onChange={(event) => {
+                        setEmail(event.target.value);
+                        if (errors.email) setErrors((current) => ({ ...current, email: undefined }));
+                      }}
                       aria-invalid={Boolean(errors.email)}
                       aria-describedby={errors.email ? "login-email-error" : undefined}
                       autoComplete="email"
@@ -127,7 +135,11 @@ export default function LoginPage() {
                         id="login-password"
                         type={showPassword ? "text" : "password"}
                         value={password}
-                        onChange={(event) => setPassword(event.target.value)}
+                        onChange={(event) => {
+                          setPassword(event.target.value);
+                          if (errors.password)
+                            setErrors((current) => ({ ...current, password: undefined }));
+                        }}
                         aria-invalid={Boolean(errors.password)}
                         aria-describedby={errors.password ? "login-password-error" : undefined}
                         autoComplete="current-password"

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ArrowRight, Check, Mail, Webhook } from "lucide-react";
 import { Link } from "react-router";
+import { useAuth } from "./product/AuthContext";
 
 export function Button({
   children,
@@ -128,8 +129,8 @@ export function WorkflowMiniDiagram({
 }
 
 export function CTABand({
-  primaryLabel = "Start building",
-  primaryTo = "/signup",
+  primaryLabel,
+  primaryTo,
   secondaryLabel = "Contact us",
   secondaryTo = "/contact",
 }: {
@@ -138,6 +139,9 @@ export function CTABand({
   secondaryLabel?: string;
   secondaryTo?: string;
 }) {
+  const { isLoggedIn } = useAuth();
+  const resolvedLabel = primaryLabel ?? (isLoggedIn ? "Open Dashboard" : "Start building");
+  const resolvedTo = primaryTo ?? (isLoggedIn ? "/app" : "/signup");
   return (
     <Section labelledby="shared-cta">
       <div className="cta-band">
@@ -149,8 +153,8 @@ export function CTABand({
           Ready to take command?
         </h2>
         <div className="mt-8 flex flex-wrap justify-center gap-3">
-          <Button to={primaryTo}>
-            {primaryLabel} <ArrowRight size={16} />
+          <Button to={resolvedTo}>
+            {resolvedLabel} <ArrowRight size={16} />
           </Button>
           <Button to={secondaryTo} variant="ghost">
             {secondaryLabel}

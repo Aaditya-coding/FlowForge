@@ -14,9 +14,9 @@ import {
   useReactFlow,
   type Connection,
   type Edge as FlowEdge,
-  type EdgeChange,
+  type EdgeChangeset,
   type Node as FlowNode,
-  type NodeChange,
+  type NodeChangeset,
   type NodeProps,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
@@ -61,7 +61,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import { Link, useBlocker, useNavigate, useParams } from "react-router";
+import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router";
 import { getWorkflow, runWorkflow, saveWorkflow } from "../api/workflows";
 import type {
   Edge as ApiEdge,
@@ -192,12 +192,15 @@ function WorkflowBuilder({ isNew = false }: { isNew?: boolean }) {
 
 function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
   const { id = "" } = useParams();
+  const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const flow = useReactFlow<CanvasNode, CanvasEdge>();
   const canvasRef = useRef<HTMLDivElement>(null);
   const clipboard = useRef<CanvasNode[]>([]);
   const generatedTimers = useRef<number[]>([]);
   const workflowId = useRef(isNew ? `wf_${Date.now()}` : id);
+  const initialAi = isNew && searchParams.get("ai") === "1";
+  const initialPrompt = searchParams.get("prompt") ?? "";
   const [name, setName] = useState(isNew ? "Untitled workflow" : "");
   const [description, setDescription] = useState("");
   const [status, setStatus] = useState<Workflow["status"]>(isNew ? "draft" : "draft");
@@ -219,8 +222,8 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
   const [validationOpen, setValidationOpen] = useState(false);
   const [toast, setToast] = useState<{ text: string; runId?: string } | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [aiOpen, setAiOpen] = useState(false);
-  const [aiPrompt, setAiPrompt] = useState("");
+  const [aiOpen, setAiOpen] = useState(initialAi);
+  const [aiPrompt, setAiPrompt] = useState(initialAi ? initialPrompt : "");
   const [aiGenerating, setAiGenerating] = useState(false);
   const [proposalIds, setProposalIds] = useState<string[]>([]);
   const [history, setHistory] = useState<{ nodes: CanvasNode[]; edges: CanvasEdge[] }[]>([]);
@@ -314,16 +317,17 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
   }, [dirty, isNew, persist, running]);
 
   const onNodesChange = useCallback(
-    (changes: NodeChange<CanvasNode>[]) => {
+    (changes: NodeChangeset<CanvasNode>) => {
       applyNodeChanges(changes);
-      if (changes.some((change) => change.type !== "select")) markDirty();
+      if (changes.toArray().some((change) => change.type !== "select" && change.type !== "dimensions"))
+        markDirty();
     },
     [applyNodeChanges, markDirty],
   );
   const onEdgesChange = useCallback(
-    (changes: EdgeChange<CanvasEdge>[]) => {
+    (changes: EdgeChangeset<CanvasEdge>) => {
       applyEdgeChanges(changes);
-      markDirty();
+      if (changes.toArray().some((change) => change.type !== "select")) markDirty();
     },
     [applyEdgeChanges, markDirty],
   );
@@ -1591,7 +1595,13 @@ function aiProposal(prompt: string): { nodes: CanvasNode[]; edges: CanvasEdge[] 
     id: `ai_${stamp}_${index}`,
     type: "workflowNode",
     position: { x: 110 + index * 235, y: index === 3 ? 90 : 190 },
-    data: { ...spec, config: { ...defaultConfig[spec.type], prompt }, generated: true },
+    data: {
+      label: spec.label,
+      paletteType: spec.type,
+      nodeType: spec.nodeType,
+      config: { ...defaultConfig[spec.type], prompt },
+      generated: true,
+    },
   }));
   const edges = nodes.slice(1).map((node, index): CanvasEdge => ({
     id: `ai_edge_${stamp}_${index}`,

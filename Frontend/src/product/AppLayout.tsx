@@ -65,13 +65,18 @@ export function AppLayout() {
   const { user, signOut } = useAuth();
 
   useEffect(() => {
-    Promise.all([getWorkflows(), getTemplates()])
-      .then(([workflowData, templateData]) => {
-        setWorkflows(workflowData);
-        setTemplates(templateData);
-      })
-      .catch(() => {});
-  }, []);
+    const refreshPalette = () => {
+      Promise.all([getWorkflows(), getTemplates()])
+        .then(([workflowData, templateData]) => {
+          setWorkflows(workflowData);
+          setTemplates(templateData);
+        })
+        .catch(() => {});
+    };
+    refreshPalette();
+    window.addEventListener("flowforge:workflows-changed", refreshPalette);
+    return () => window.removeEventListener("flowforge:workflows-changed", refreshPalette);
+  }, [user?.id]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
@@ -81,6 +86,9 @@ export function AppLayout() {
       if (event.key === "Escape") {
         setPaletteOpen(false);
         setDrawerOpen(false);
+        setNotificationsOpen(false);
+        setSidebarUserOpen(false);
+        setTopUserOpen(false);
       }
     };
     window.addEventListener("keydown", key);
@@ -89,7 +97,12 @@ export function AppLayout() {
   useEffect(() => {
     if (paletteOpen) window.setTimeout(() => paletteInput.current?.focus(), 0);
   }, [paletteOpen]);
-  useEffect(() => setDrawerOpen(false), [location.pathname]);
+  useEffect(() => {
+    setDrawerOpen(false);
+    setNotificationsOpen(false);
+    setSidebarUserOpen(false);
+    setTopUserOpen(false);
+  }, [location.pathname]);
 
   const commands = useMemo(() => {
     const items = [
@@ -231,19 +244,27 @@ export function AppLayout() {
                 aria-expanded={notificationsOpen}
               >
                 <Bell size={17} />
-                <i />
+                {user?.id === "usr_demo" && <i />}
               </button>
               {notificationsOpen && (
                 <div className="product-popover notification-popover">
                   <strong>Notifications</strong>
-                  <div>
-                    <span className="status-success" />
-                    Weekly digest completed<small>Sample data · 12 min ago</small>
-                  </div>
-                  <div>
-                    <span className="status-failed" />
-                    API step needs attention<small>Sample data · 28 min ago</small>
-                  </div>
+                  {user?.id === "usr_demo" ? (
+                    <>
+                      <div>
+                        <span className="status-success" />
+                        Weekly digest completed<small>Sample data · 12 min ago</small>
+                      </div>
+                      <div>
+                        <span className="status-failed" />
+                        API step needs attention<small>Sample data · 28 min ago</small>
+                      </div>
+                    </>
+                  ) : (
+                    <div>
+                      <small>No notifications yet. Run a workflow to see activity here.</small>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

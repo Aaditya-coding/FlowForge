@@ -7,6 +7,8 @@ import {
   CircleUserRound,
   Copy,
   ExternalLink,
+  Eye,
+  EyeOff,
   KeyRound,
   Link2,
   LockKeyhole,
@@ -141,14 +143,20 @@ function SignOutButton() {
 }
 
 function ProfileSettings({ notify }: { notify: (message: string) => void }) {
-  const { user } = useAuth();
+  const { user, updateProfile } = useAuth();
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
   const [passwords, setPasswords] = useState({ current: "", next: "", confirm: "" });
+  const [showPasswords, setShowPasswords] = useState({
+    current: false,
+    next: false,
+    confirm: false,
+  });
   const initials = useMemo(
     () =>
       name
-        .split(" ")
+        .split(/\s+/)
+        .filter(Boolean)
         .map((part) => part[0])
         .join("")
         .slice(0, 2)
@@ -158,7 +166,8 @@ function ProfileSettings({ notify }: { notify: (message: string) => void }) {
   const saveProfileForm = async (event: FormEvent) => {
     event.preventDefault();
     await saveProfile(name, email);
-    notify("Profile changes saved for this sample session.");
+    updateProfile(name, email);
+    notify("Profile changes saved.");
   };
   const updatePassword = async (event: FormEvent) => {
     event.preventDefault();
@@ -167,7 +176,7 @@ function ProfileSettings({ notify }: { notify: (message: string) => void }) {
     if (passwords.next !== passwords.confirm) return notify("The new passwords do not match.");
     await changePassword(passwords.current, passwords.next);
     setPasswords({ current: "", next: "", confirm: "" });
-    notify("Password updated in this mock experience.");
+    notify("Password updated in this local session.");
   };
   return (
     <div className="settings-section">
@@ -202,30 +211,65 @@ function ProfileSettings({ notify }: { notify: (message: string) => void }) {
           </span>
           <div>
             <h3 className="display">Change password</h3>
-            <p>Use at least eight characters for this mock form.</p>
+            <p>Use at least eight characters for this password form.</p>
           </div>
         </header>
         <SettingsField label="Current password">
-          <input
-            type="password"
-            value={passwords.current}
-            onChange={(event) => setPasswords({ ...passwords, current: event.target.value })}
-          />
+          <div className="settings-password-input">
+            <input
+              type={showPasswords.current ? "text" : "password"}
+              value={passwords.current}
+              onChange={(event) => setPasswords({ ...passwords, current: event.target.value })}
+            />
+            <button
+              type="button"
+              onClick={() =>
+                setShowPasswords((prev) => ({ ...prev, current: !prev.current }))
+              }
+              aria-label={showPasswords.current ? "Hide current password" : "Show current password"}
+            >
+              {showPasswords.current ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </div>
         </SettingsField>
         <div className="settings-two-fields">
           <SettingsField label="New password">
-            <input
-              type="password"
-              value={passwords.next}
-              onChange={(event) => setPasswords({ ...passwords, next: event.target.value })}
-            />
+            <div className="settings-password-input">
+              <input
+                type={showPasswords.next ? "text" : "password"}
+                value={passwords.next}
+                onChange={(event) => setPasswords({ ...passwords, next: event.target.value })}
+              />
+              <button
+                type="button"
+                onClick={() => setShowPasswords((prev) => ({ ...prev, next: !prev.next }))}
+                aria-label={showPasswords.next ? "Hide new password" : "Show new password"}
+              >
+                {showPasswords.next ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
           </SettingsField>
           <SettingsField label="Confirm new password">
-            <input
-              type="password"
-              value={passwords.confirm}
-              onChange={(event) => setPasswords({ ...passwords, confirm: event.target.value })}
-            />
+            <div className="settings-password-input">
+              <input
+                type={showPasswords.confirm ? "text" : "password"}
+                value={passwords.confirm}
+                onChange={(event) => setPasswords({ ...passwords, confirm: event.target.value })}
+              />
+              <button
+                type="button"
+                onClick={() =>
+                  setShowPasswords((prev) => ({ ...prev, confirm: !prev.confirm }))
+                }
+                aria-label={
+                  showPasswords.confirm
+                    ? "Hide confirm new password"
+                    : "Show confirm new password"
+                }
+              >
+                {showPasswords.confirm ? <EyeOff size={15} /> : <Eye size={15} />}
+              </button>
+            </div>
           </SettingsField>
         </div>
         <div className="settings-card-actions">
@@ -509,7 +553,7 @@ function NotificationSettings({
 }
 
 function DangerSettings() {
-  const { signOut } = useAuth();
+  const { deleteCurrentAccount } = useAuth();
   const navigate = useNavigate();
   const [confirmation, setConfirmation] = useState("");
   return (
@@ -525,7 +569,7 @@ function DangerSettings() {
           </span>
           <div>
             <h3 className="display">Delete account</h3>
-            <p>This mock action clears your local session and returns you to sign in.</p>
+            <p>This action clears your local account data and session, then returns you to sign in.</p>
           </div>
         </header>
         <div className="danger-warning">
@@ -547,7 +591,7 @@ function DangerSettings() {
             disabled={confirmation !== "DELETE"}
             onClick={async () => {
               await deleteAccount();
-              signOut();
+              deleteCurrentAccount();
               navigate("/login");
             }}
           >
@@ -582,10 +626,10 @@ function SettingsHeading({
 
 function SettingsField({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="settings-field">
+    <div className="settings-field">
       <span>{label}</span>
       {children}
-    </label>
+    </div>
   );
 }
 

@@ -4491,6 +4491,116 @@
   letter-spacing: 0.1em;
   text-transform: uppercase;
 }
+.nav-user-wrap {
+  position: relative;
+}
+.nav-user-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 4px 10px 4px 5px;
+  border: 1px solid var(--border);
+  border-radius: 99px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+.nav-user-button:hover {
+  border-color: var(--accent-soft);
+  background: var(--surface);
+}
+.nav-user-avatar {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+}
+.nav-user-name {
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nav-user-menu {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  z-index: 70;
+  width: 220px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: 0 14px 35px #2b1f1714;
+}
+.nav-user-meta {
+  display: grid;
+  gap: 2px;
+  padding: 6px 10px 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--border);
+}
+.nav-user-meta strong {
+  font-size: 12px;
+  color: var(--ink);
+}
+.nav-user-meta small {
+  font-size: 10px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nav-user-menu a,
+.nav-user-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: 7px;
+  color: var(--ink-muted);
+  font-size: 12px;
+  text-decoration: none;
+  text-align: left;
+}
+.nav-user-menu a:hover,
+.nav-user-menu button:hover {
+  color: var(--ink);
+  background: var(--surface);
+}
+.mobile-user-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.mobile-user-card > div {
+  display: grid;
+  min-width: 0;
+}
+.mobile-user-card strong {
+  font-size: 13px;
+  color: var(--ink);
+}
+.mobile-user-card small {
+  font-size: 11px;
+  color: var(--ink-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .hero {
   padding-top: 152px;
   background-image: radial-gradient(#d8c8b6 0.65px, transparent 0.65px);

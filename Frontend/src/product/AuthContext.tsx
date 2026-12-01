@@ -11,20 +11,42 @@ import type { AuthUser } from "../api/types";
 type AuthContextValue = {
   isLoggedIn: boolean;
   user: AuthUser | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, remember?: boolean) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
+  updateProfile: (name: string, email: string) => void;
+  deleteCurrentAccount: () => void;
   signOut: () => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 const SESSION_KEY = "flowforge_auth_session";
 
-function readSession(): { token: string; user: AuthUser } | null {
+function readSession(): AuthResult | null {
   try {
     const value = localStorage.getItem(SESSION_KEY);
     return value ? JSON.parse(value) : null;
   } catch {
     return null;
+  }
+}
+
+function persistSession(result: AuthResult, remember = false) {
+  const serialized = JSON.stringify(result);
+  try {
+    sessionStorage.setItem(SESSION_KEY, serialized);
+    if (remember) localStorage.setItem(SESSION_KEY, serialized);
+    else localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function clearSessionStorage() {
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Ignore storage errors.
   }
 }
 
@@ -57,7 +79,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     () => ({
       isLoggedIn: Boolean(session),
       user: session?.user ?? null,
-      login: async (email, password) => {
+      login: async (email, password, remember = false) => {
         const result = await loginRequest(email, password);
         localStorage.setItem(SESSION_KEY, JSON.stringify(result));
         setSession(result);
@@ -67,10 +89,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         localStorage.setItem(SESSION_KEY, JSON.stringify(result));
         setSession(result);
       },
+      updateProfile: (name, email) => {
+        setSession((current) => {
+          if (!current) return current;
+          const updatedUser: AuthUser = {
+            ...current.user,
+            name: name.trim() || current.user.name,
+            email: email.trim() || current.user.email,
+            initials: computeInitials(name.trim() || current.user.name),
+          };
+          const updatedSession = { ...current, user: updatedUser };
+          const remembered = Boolean(localStorage.getItem(SESSION_KEY));
+          persistSession(updatedSession, remembered);
+          updateStoredAccount(updatedUser);
+          setActiveUser(updatedUser);
+          return updatedSession;
+        });
+      },
+      deleteCurrentAccount: () => {
+        const userId = session?.user.id;
+        if (userId) removeStoredAccount(userId);
+        clearSessionStorage();
+        setAuthToken(null);
+        setActiveUser(null);
+        setSession(null);
+      },
       signOut: () => {
         void logoutRequest();
         localStorage.removeItem(SESSION_KEY);
         setAuthToken(null);
+        setActiveUser(null);
         setSession(null);
       },
     }),
