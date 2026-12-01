@@ -86,8 +86,10 @@ export default function SignupPage() {
       await register(values.name, values.email, values.password);
       setStatus("success");
       timers.current.push(window.setTimeout(() => navigate("/app"), 1100));
-    } catch {
-      setErrors({ email: "Mock account creation could not be completed." });
+   } catch (error) {
+      setErrors({
+        email: error instanceof Error ? error.message : "Account creation could not be completed.",
+      });
       setStatus("idle");
     }
   };

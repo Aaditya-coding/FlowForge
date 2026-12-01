@@ -1,5 +1,10 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { login as loginRequest, register as registerRequest } from "../api/auth";
+import {
+  getMe,
+  login as loginRequest,
+  logout as logoutRequest,
+  register as registerRequest,
+} from "../api/auth";
 import { setAuthToken } from "../api/client";
 import type { AuthUser } from "../api/types";
 
@@ -12,11 +17,11 @@ type AuthContextValue = {
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
-const SESSION_KEY = "flowforge_mock_session";
+const SESSION_KEY = "flowforge_auth_session";
 
 function readSession(): { token: string; user: AuthUser } | null {
   try {
-    const value = sessionStorage.getItem(SESSION_KEY);
+    const value = localStorage.getItem(SESSION_KEY);
     return value ? JSON.parse(value) : null;
   } catch {
     return null;
@@ -25,7 +30,28 @@ function readSession(): { token: string; user: AuthUser } | null {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState(readSession);
-  useEffect(() => setAuthToken(session?.token ?? null), [session?.token]);
+
+  useEffect(() => {
+    setAuthToken(session?.token ?? null);
+  }, [session?.token]);
+
+  useEffect(() => {
+    const existing = readSession();
+    if (!existing?.token) return;
+
+    setAuthToken(existing.token);
+    getMe()
+      .then((freshUser) => {
+        const updated = { token: existing.token, user: freshUser };
+        localStorage.setItem(SESSION_KEY, JSON.stringify(updated));
+        setSession(updated);
+      })
+      .catch(() => {
+        localStorage.removeItem(SESSION_KEY);
+        setAuthToken(null);
+        setSession(null);
+      });
+  }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -33,22 +59,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: session?.user ?? null,
       login: async (email, password) => {
         const result = await loginRequest(email, password);
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify(result));
+        localStorage.setItem(SESSION_KEY, JSON.stringify(result));
         setSession(result);
       },
       register: async (name, email, password) => {
         const result = await registerRequest(name, email, password);
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify(result));
+        localStorage.setItem(SESSION_KEY, JSON.stringify(result));
         setSession(result);
       },
       signOut: () => {
-        sessionStorage.removeItem(SESSION_KEY);
+        void logoutRequest();
+        localStorage.removeItem(SESSION_KEY);
         setAuthToken(null);
         setSession(null);
       },
     }),
     [session],
   );
+
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
