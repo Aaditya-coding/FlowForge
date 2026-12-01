@@ -1,3 +1,10 @@
+import type {
+  WorkflowEdge,
+  WorkflowNode,
+  WorkflowStatus,
+  WorkflowValidationIssue,
+} from "./workflow";
+
 export class ExecutionAuthError extends Error {
   public readonly statusCode: number;
 
@@ -27,6 +34,19 @@ export class WorkflowNotFoundError extends ExecutionAuthError {
   }
 }
 
+export class InvalidWorkflowGraphError extends ExecutionAuthError {
+  public readonly issues: WorkflowValidationIssue[];
+
+  constructor(
+    issues: WorkflowValidationIssue[],
+    message = "Workflow graph validation failed."
+  ) {
+    const details = issues.map((issue) => issue.message).join("; ");
+    super(details ? `${message} ${details}` : message, 400);
+    this.issues = issues;
+  }
+}
+
 export interface ExecutionAuthContext {
   userId: string;
   workflowId: string;
@@ -38,4 +58,12 @@ export interface WorkflowRecord {
   id: string;
   ownerId: string;
   name?: string;
+  description?: string;
+  status?: WorkflowStatus;
+  trigger?: string;
+  schedule?: string;
+  errorHandling?: string;
+  nodes?: WorkflowNode[];
+  edges?: WorkflowEdge[];
+  updatedAt?: string;
 }
