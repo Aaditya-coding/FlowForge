@@ -90,36 +90,7 @@ const logout = (req, res) => {
 
 // 4. Get current logged-in user
 const getMe = (req, res) => {
-  return res.status(200).json({
-    user: {
-      id: req.user.id,
-      name: req.user.name,
-      email: req.user.email,
-    },
-  });
+  return res.status(200).json({ user: req.user });
 };
 
-// 5. Forgot password
-const forgotPassword = async (req, res) => {
-  try {
-    const { email } = req.body;
-
-    if (!email) {
-      return res.status(400).json({ message: 'Email is required.' });
-    }
-
-    const result = await db.query('SELECT id, email FROM users WHERE email = $1', [email]);
-    if (result.rows.length === 0) {
-      return res.status(404).json({ message: 'No account found with that email.' });
-    }
-
-    return res.status(200).json({
-      message: 'Password reset instructions sent if the account exists.',
-    });
-  } catch (error) {
-    console.error('ForgotPassword error:', error);
-    return res.status(500).json({ message: 'Server error processing forgot password.' });
-  }
-};
-
-module.exports = { register, login, logout, getMe, forgotPassword };
+module.exports = { register, login, logout, getMe };
