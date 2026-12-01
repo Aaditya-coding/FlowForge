@@ -1,49 +1,112 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { login as loginRequest, register as registerRequest } from "../api/auth";
-import { setAuthToken } from "../api/client";
-import type { AuthUser } from "../api/types";
+import {
+  computeInitials,
+  login as loginRequest,
+  register as registerRequest,
+  removeStoredAccount,
+  updateStoredAccount,
+} from "../api/auth";
+import { setActiveUser, setAuthToken } from "../api/client";
+import type { AuthResult, AuthUser } from "../api/types";
 
 type AuthContextValue = {
   isLoggedIn: boolean;
   user: AuthUser | null;
-  login: (email: string, password: string) => Promise<void>;
+  login: (email: string, password: string, remember?: boolean) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
+  updateProfile: (name: string, email: string) => void;
+  deleteCurrentAccount: () => void;
   signOut: () => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 const SESSION_KEY = "flowforge_mock_session";
 
-function readSession(): { token: string; user: AuthUser } | null {
+function readSession(): AuthResult | null {
   try {
-    const value = sessionStorage.getItem(SESSION_KEY);
-    return value ? JSON.parse(value) : null;
+    const sessionValue = sessionStorage.getItem(SESSION_KEY) ?? localStorage.getItem(SESSION_KEY);
+    return sessionValue ? (JSON.parse(sessionValue) as AuthResult) : null;
   } catch {
     return null;
   }
 }
 
+function persistSession(result: AuthResult, remember = false) {
+  const serialized = JSON.stringify(result);
+  try {
+    sessionStorage.setItem(SESSION_KEY, serialized);
+    if (remember) localStorage.setItem(SESSION_KEY, serialized);
+    else localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function clearSessionStorage() {
+  try {
+    sessionStorage.removeItem(SESSION_KEY);
+    localStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState(readSession);
-  useEffect(() => setAuthToken(session?.token ?? null), [session?.token]);
+  const [session, setSession] = useState<AuthResult | null>(() => {
+    const initial = readSession();
+    setAuthToken(initial?.token ?? null);
+    setActiveUser(initial?.user ?? null);
+    return initial;
+  });
+
+  useEffect(() => {
+    setAuthToken(session?.token ?? null);
+    setActiveUser(session?.user ?? null);
+  }, [session]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       isLoggedIn: Boolean(session),
       user: session?.user ?? null,
-      login: async (email, password) => {
+      login: async (email, password, remember = false) => {
         const result = await loginRequest(email, password);
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify(result));
+        persistSession(result, remember);
         setSession(result);
       },
       register: async (name, email, password) => {
         const result = await registerRequest(name, email, password);
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify(result));
+        persistSession(result, true);
         setSession(result);
       },
-      signOut: () => {
-        sessionStorage.removeItem(SESSION_KEY);
+      updateProfile: (name, email) => {
+        setSession((current) => {
+          if (!current) return current;
+          const updatedUser: AuthUser = {
+            ...current.user,
+            name: name.trim() || current.user.name,
+            email: email.trim() || current.user.email,
+            initials: computeInitials(name.trim() || current.user.name),
+          };
+          const updatedSession = { ...current, user: updatedUser };
+          const remembered = Boolean(localStorage.getItem(SESSION_KEY));
+          persistSession(updatedSession, remembered);
+          updateStoredAccount(updatedUser);
+          setActiveUser(updatedUser);
+          return updatedSession;
+        });
+      },
+      deleteCurrentAccount: () => {
+        const userId = session?.user.id;
+        if (userId) removeStoredAccount(userId);
+        clearSessionStorage();
         setAuthToken(null);
+        setActiveUser(null);
+        setSession(null);
+      },
+      signOut: () => {
+        clearSessionStorage();
+        setAuthToken(null);
+        setActiveUser(null);
         setSession(null);
       },
     }),

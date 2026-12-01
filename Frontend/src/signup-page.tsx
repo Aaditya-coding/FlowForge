@@ -57,6 +57,7 @@ export default function SignupPage() {
   const [values, setValues] = useState(initialValues);
   const [errors, setErrors] = useState<Partial<Record<keyof SignupValues, string>>>({});
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [status, setStatus] = useState<"idle" | "loading" | "success">("idle");
   const [providerNotice, setProviderNotice] = useState("");
   const timers = useRef<number[]>([]);
@@ -70,10 +71,15 @@ export default function SignupPage() {
   }, []);
 
   const update = <K extends keyof SignupValues>(field: K, value: SignupValues[K]) => {
-    setValues((current) => ({ ...current, [field]: value }));
-    if (errors[field]) {
-      const next = { ...values, [field]: value };
-      setErrors(validateSignup(next));
+    const next = { ...values, [field]: value };
+    setValues(next);
+    if (errors[field] || (field === "password" && errors.confirm)) {
+      const revalidated = validateSignup(next);
+      setErrors((current) => ({
+        ...current,
+        [field]: revalidated[field],
+        ...(field === "password" ? { confirm: revalidated.confirm } : {}),
+      }));
     }
   };
   const submit = async (event: FormEvent) => {
@@ -86,8 +92,11 @@ export default function SignupPage() {
       await register(values.name, values.email, values.password);
       setStatus("success");
       timers.current.push(window.setTimeout(() => navigate("/app"), 1100));
-    } catch {
-      setErrors({ email: "Mock account creation could not be completed." });
+    } catch (reason) {
+      setErrors({
+        email:
+          reason instanceof Error ? reason.message : "Account creation could not be completed.",
+      });
       setStatus("idle");
     }
   };
@@ -109,11 +118,11 @@ export default function SignupPage() {
                 <span>
                   <Check size={22} />
                 </span>
-                <p className="eyebrow">Front-end demo complete</p>
+                <p className="eyebrow">Workspace ready</p>
                 <h1 id="signup-title" className="display">
                   Account created.
                 </h1>
-                <p>No account data was stored. Opening the example workspace now…</p>
+                <p>Your new workspace is ready. Opening your dashboard now…</p>
                 <LoaderCircle className="contact-spinner" size={18} />
               </div>
             ) : (
@@ -129,7 +138,7 @@ export default function SignupPage() {
                   <span className="bolt" aria-hidden="true">
                     ϟ
                   </span>
-                  <p>Mock signup only. Account details are not sent or stored.</p>
+                  <p>Local prototype session. Accounts and workflows are saved in this browser.</p>
                 </div>
                 <form noValidate onSubmit={submit} className="auth-form signup-form">
                   <SignupField label="Full name" id="signup-name" error={errors.name}>
@@ -172,7 +181,7 @@ export default function SignupPage() {
                       <button
                         type="button"
                         onClick={() => setShowPassword(!showPassword)}
-                        aria-label={showPassword ? "Hide passwords" : "Show passwords"}
+                        aria-label={showPassword ? "Hide password" : "Show password"}
                       >
                         {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                       </button>
@@ -191,16 +200,27 @@ export default function SignupPage() {
                     </div>
                   </SignupField>
                   <SignupField label="Confirm password" id="signup-confirm" error={errors.confirm}>
-                    <input
-                      id="signup-confirm"
-                      type={showPassword ? "text" : "password"}
-                      value={values.confirm}
-                      onChange={(event) => update("confirm", event.target.value)}
-                      aria-invalid={Boolean(errors.confirm)}
-                      aria-describedby={errors.confirm ? "signup-confirm-error" : undefined}
-                      autoComplete="new-password"
-                      placeholder="Enter it again"
-                    />
+                    <div className="password-input">
+                      <input
+                        id="signup-confirm"
+                        type={showConfirmPassword ? "text" : "password"}
+                        value={values.confirm}
+                        onChange={(event) => update("confirm", event.target.value)}
+                        aria-invalid={Boolean(errors.confirm)}
+                        aria-describedby={errors.confirm ? "signup-confirm-error" : undefined}
+                        autoComplete="new-password"
+                        placeholder="Enter it again"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowConfirmPassword(!showConfirmPassword)}
+                        aria-label={
+                          showConfirmPassword ? "Hide confirm password" : "Show confirm password"
+                        }
+                      >
+                        {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </button>
+                    </div>
                   </SignupField>
                   <div className="signup-agreement">
                     <label>

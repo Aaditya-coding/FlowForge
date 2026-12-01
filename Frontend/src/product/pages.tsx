@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   Activity,
   ArrowRight,
@@ -99,9 +99,11 @@ export function DashboardPage() {
   }
   const { workflows, executions, templates, analytics } = resource.data;
   const activeWorkflows = workflows.filter((item) => item.status === "active").length;
-  const latestDate = executions[0]?.startedAt.slice(0, 10);
-  const runsToday = executions.filter((item) => item.startedAt.startsWith(latestDate ?? "")).length;
+  const todayDate = new Date().toISOString().slice(0, 10);
+  const runsToday = executions.filter((item) => item.startedAt.startsWith(todayDate)).length;
   const failedRuns = executions.filter((item) => item.status === "failed").length;
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const submitPrompt = (event: FormEvent) => {
     event.preventDefault();
     if (!prompt.trim()) return;
@@ -130,7 +132,7 @@ export function DashboardPage() {
     <>
       <AppPageHeader
         eyebrow="Workspace overview"
-        title={`Good morning, ${user?.name.split(" ")[0] ?? "there"}`}
+        title={`${greeting}, ${user?.name.split(" ")[0] ?? "there"}`}
         description="Your automations are healthy. Here’s what has been happening across the workspace."
         action={
           <Link className="product-button product-button-primary" to="/app/workflows/new">
@@ -146,7 +148,7 @@ export function DashboardPage() {
           value={String(activeWorkflows)}
           note={`${workflows.length} total workflows`}
           points={analytics.dailyRuns.map((_, index) =>
-            Math.max(1, activeWorkflows - Math.floor((analytics.dailyRuns.length - index - 1) / 3)),
+            Math.max(0, activeWorkflows - Math.floor((analytics.dailyRuns.length - index - 1) / 3)),
           )}
         />
         <Metric
@@ -434,6 +436,9 @@ export function WorkflowsPage() {
     });
   }, [executions, query, resource.data, sort, status]);
   const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  useEffect(() => {
+    if (page > totalPages) setPage(totalPages);
+  }, [page, totalPages]);
   const visible = filtered.slice((page - 1) * pageSize, page * pageSize);
   const updateWorkflow = async (workflow: Workflow, changes: Partial<Workflow>) => {
     setActionError("");
@@ -682,10 +687,10 @@ export function WorkflowsPage() {
                   <input
                     type="checkbox"
                     aria-label="Select visible workflows"
-                    checked={visible.every((workflow) => selected.includes(workflow.id))}
+                    checked={visible.length > 0 && visible.every((workflow) => selected.includes(workflow.id))}
                     onChange={() =>
                       setSelected(
-                        visible.every((workflow) => selected.includes(workflow.id))
+                        visible.length > 0 && visible.every((workflow) => selected.includes(workflow.id))
                           ? selected.filter((id) => !visible.some((workflow) => workflow.id === id))
                           : [...new Set([...selected, ...visible.map((workflow) => workflow.id)])],
                       )

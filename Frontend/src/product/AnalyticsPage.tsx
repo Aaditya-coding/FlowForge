@@ -111,13 +111,18 @@ export function AnalyticsPage() {
     };
   }, [range, resource.data, workflowId]);
 
-  if (resource.loading) return <LoadingState label="Preparing sample analytics…" />;
+  if (resource.loading) return <LoadingState label="Preparing analytics…" />;
   if (resource.error) return <ErrorState message={resource.error} retry={resource.reload} />;
-  if (!resource.data || !view)
+  if (!resource.data || !view || resource.data.analytics.totalRuns === 0)
     return (
       <EmptyState
         title="No analytics yet."
         text="Run workflows to begin building an observable history."
+        action={
+          <Link className="product-button product-button-primary" to="/app/workflows">
+            Browse workflows
+          </Link>
+        }
       />
     );
 

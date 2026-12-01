@@ -1,4 +1,11 @@
-import { mockDelay, mockFailure } from "./client";
+import {
+  getActiveUser,
+  getActiveUserId,
+  mockDelay,
+  mockFailure,
+  readUserStorage,
+  writeUserStorage,
+} from "./client";
 
 export type ApiKeyRecord = {
   id: string;
@@ -25,7 +32,7 @@ export type SettingsSnapshot = {
   };
 };
 
-const apiKeys: ApiKeyRecord[] = [
+const demoApiKeys: ApiKeyRecord[] = [
   {
     id: "key_sample",
     name: "Development",
@@ -35,20 +42,20 @@ const apiKeys: ApiKeyRecord[] = [
   },
 ];
 
-const connections: ConnectionRecord[] = [
+const defaultConnections = (email?: string, isDemo = false): ConnectionRecord[] => [
   {
     id: "slack",
     name: "Slack",
     description: "Send workflow messages and alerts to team channels.",
-    connected: true,
-    detail: "Connected to #flowforge",
+    connected: isDemo,
+    detail: isDemo ? "Connected to #flowforge" : "Not connected",
   },
   {
     id: "email",
     name: "Email",
     description: "Deliver reports, reminders, and workflow notifications.",
-    connected: true,
-    detail: "alex@example.com",
+    connected: isDemo,
+    detail: isDemo ? (email ?? "alex@example.com") : "Not connected",
   },
   {
     id: "sheets",
@@ -61,26 +68,34 @@ const connections: ConnectionRecord[] = [
     id: "webhook",
     name: "Webhook URL",
     description: "Receive external events through a workspace endpoint.",
-    connected: true,
-    detail: "hooks.flowforge.test/w/••••8ad2",
+    connected: isDemo,
+    detail: isDemo ? "hooks.flowforge.test/w/••••8ad2" : "Not connected",
   },
 ];
 
-let notifications = { failureAlerts: true, dailySummary: false };
+function loadSettings(): SettingsSnapshot {
+  const isDemo = getActiveUserId() === "usr_demo";
+  const email = getActiveUser()?.email;
+  return readUserStorage<SettingsSnapshot>("settings", () => ({
+    apiKeys: isDemo ? structuredClone(demoApiKeys) : [],
+    connections: defaultConnections(email, isDemo),
+    notifications: { failureAlerts: true, dailySummary: false },
+  }));
+}
+
+function saveSettings(snapshot: SettingsSnapshot) {
+  writeUserStorage("settings", snapshot);
+}
 
 export async function getSettings(): Promise<SettingsSnapshot> {
-  return mockDelay({
-    apiKeys: structuredClone(apiKeys),
-    connections: structuredClone(connections),
-    notifications: { ...notifications },
-  });
+  return mockDelay(structuredClone(loadSettings()));
 }
 
 export async function createApiKey(
   name: string,
 ): Promise<{ record: ApiKeyRecord; secret: string }> {
   if (!name.trim()) return mockFailure("Give this API key a name.");
-  const secret = `ff_live_${crypto.randomUUID().replaceAll("-", "")}`;
+  const secret = `ff_live_${crypto.randomUUID().replace(/-/g, "")}`;
   const record: ApiKeyRecord = {
     id: `key_${Date.now()}`,
     name: name.trim(),
@@ -88,14 +103,18 @@ export async function createApiKey(
     createdAt: "Just now",
     lastUsed: "Never",
   };
-  apiKeys.unshift(record);
+  const snapshot = loadSettings();
+  snapshot.apiKeys.unshift(record);
+  saveSettings(snapshot);
   return mockDelay({ record: structuredClone(record), secret });
 }
 
 export async function revokeApiKey(id: string): Promise<void> {
-  const index = apiKeys.findIndex((key) => key.id === id);
+  const snapshot = loadSettings();
+  const index = snapshot.apiKeys.findIndex((key) => key.id === id);
   if (index < 0) return mockFailure("API key not found.");
-  apiKeys.splice(index, 1);
+  snapshot.apiKeys.splice(index, 1);
+  saveSettings(snapshot);
   return mockDelay(undefined);
 }
 
@@ -103,16 +122,20 @@ export async function setConnection(
   id: ConnectionRecord["id"],
   connected: boolean,
 ): Promise<ConnectionRecord> {
-  const connection = connections.find((item) => item.id === id);
+  const snapshot = loadSettings();
+  const connection = snapshot.connections.find((item) => item.id === id);
   if (!connection) return mockFailure("Connection not found.");
   connection.connected = connected;
-  connection.detail = connected ? "Connected · Sample" : "Not connected";
+  connection.detail = connected ? "Connected · Local session" : "Not connected";
+  saveSettings(snapshot);
   return mockDelay(structuredClone(connection));
 }
 
 export async function saveNotifications(next: SettingsSnapshot["notifications"]) {
-  notifications = { ...next };
-  return mockDelay({ ...notifications });
+  const snapshot = loadSettings();
+  snapshot.notifications = { ...next };
+  saveSettings(snapshot);
+  return mockDelay({ ...snapshot.notifications });
 }
 
 export async function saveProfile(_name: string, _email: string): Promise<void> {
