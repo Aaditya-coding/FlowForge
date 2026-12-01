@@ -1,13 +1,12 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  computeInitials,
+  getMe,
   login as loginRequest,
+  logout as logoutRequest,
   register as registerRequest,
-  removeStoredAccount,
-  updateStoredAccount,
 } from "../api/auth";
-import { setActiveUser, setAuthToken } from "../api/client";
-import type { AuthResult, AuthUser } from "../api/types";
+import { setAuthToken } from "../api/client";
+import type { AuthUser } from "../api/types";
 
 type AuthContextValue = {
   isLoggedIn: boolean;
@@ -20,12 +19,12 @@ type AuthContextValue = {
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
-const SESSION_KEY = "flowforge_mock_session";
+const SESSION_KEY = "flowforge_auth_session";
 
 function readSession(): AuthResult | null {
   try {
-    const sessionValue = sessionStorage.getItem(SESSION_KEY) ?? localStorage.getItem(SESSION_KEY);
-    return sessionValue ? (JSON.parse(sessionValue) as AuthResult) : null;
+    const value = localStorage.getItem(SESSION_KEY);
+    return value ? JSON.parse(value) : null;
   } catch {
     return null;
   }
@@ -52,17 +51,29 @@ function clearSessionStorage() {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<AuthResult | null>(() => {
-    const initial = readSession();
-    setAuthToken(initial?.token ?? null);
-    setActiveUser(initial?.user ?? null);
-    return initial;
-  });
+  const [session, setSession] = useState(readSession);
 
   useEffect(() => {
     setAuthToken(session?.token ?? null);
-    setActiveUser(session?.user ?? null);
-  }, [session]);
+  }, [session?.token]);
+
+  useEffect(() => {
+    const existing = readSession();
+    if (!existing?.token) return;
+
+    setAuthToken(existing.token);
+    getMe()
+      .then((freshUser) => {
+        const updated = { token: existing.token, user: freshUser };
+        localStorage.setItem(SESSION_KEY, JSON.stringify(updated));
+        setSession(updated);
+      })
+      .catch(() => {
+        localStorage.removeItem(SESSION_KEY);
+        setAuthToken(null);
+        setSession(null);
+      });
+  }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
@@ -70,12 +81,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: session?.user ?? null,
       login: async (email, password, remember = false) => {
         const result = await loginRequest(email, password);
-        persistSession(result, remember);
+        localStorage.setItem(SESSION_KEY, JSON.stringify(result));
         setSession(result);
       },
       register: async (name, email, password) => {
         const result = await registerRequest(name, email, password);
-        persistSession(result, true);
+        localStorage.setItem(SESSION_KEY, JSON.stringify(result));
         setSession(result);
       },
       updateProfile: (name, email) => {
@@ -104,7 +115,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(null);
       },
       signOut: () => {
-        clearSessionStorage();
+        void logoutRequest();
+        localStorage.removeItem(SESSION_KEY);
         setAuthToken(null);
         setActiveUser(null);
         setSession(null);
@@ -112,6 +124,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }),
     [session],
   );
+
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

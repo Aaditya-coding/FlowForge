@@ -10,7 +10,8 @@ import {
   LoaderCircle,
   Mail,
 } from "lucide-react";
-import { Link, useLocation, useNavigate } from "react-router";
+import { Link, useNavigate } from "react-router";
+import { forgotPassword } from "./api/auth";
 import { WorkflowCanvas } from "./components";
 import { DocumentMetadata } from "./metadata";
 import { useAuth } from "./product/AuthContext";
@@ -26,7 +27,6 @@ export default function LoginPage() {
   const [resetSent, setResetSent] = useState(false);
   const [providerNotice, setProviderNotice] = useState("");
   const emailRef = useRef<HTMLInputElement>(null);
-  const timerRef = useRef<number | null>(null);
   const navigate = useNavigate();
   const location = useLocation();
   const { login } = useAuth();
@@ -37,9 +37,6 @@ export default function LoginPage() {
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: "auto" });
-    return () => {
-      if (timerRef.current) window.clearTimeout(timerRef.current);
-    };
   }, []);
 
   const validEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
@@ -53,21 +50,19 @@ export default function LoginPage() {
   const submitLogin = async (event: FormEvent) => {
     event.preventDefault();
     if (!validateLogin()) return;
+    setErrors({});
     setLoading(true);
     try {
-      await login(email, password, remember);
-      navigate(redirectTo, { replace: true });
-    } catch (reason) {
-      const message = reason instanceof Error ? reason.message : "Sign-in could not be completed.";
-      if (message.toLowerCase().includes("password")) {
-        setErrors({ password: message });
-      } else {
-        setErrors({ email: message });
-      }
+      await login(email, password);
+      navigate("/app");
+    } catch (error) {
+      setErrors({
+        email: error instanceof Error ? error.message : "Sign-in could not be completed.",
+      });
       setLoading(false);
     }
   };
-  const submitReset = (event: FormEvent) => {
+  const submitReset = async (event: FormEvent) => {
     event.preventDefault();
     if (!validEmail) {
       setErrors({ email: "Enter a valid email address." });
@@ -75,10 +70,16 @@ export default function LoginPage() {
     }
     setErrors({});
     setLoading(true);
-    timerRef.current = window.setTimeout(() => {
+    try {
+      await forgotPassword(email);
       setLoading(false);
       setResetSent(true);
-    }, 650);
+    } catch (error) {
+      setErrors({
+        email: error instanceof Error ? error.message : "Could not process password reset.",
+      });
+      setLoading(false);
+    }
   };
   const openReset = () => {
     setMode("reset");
@@ -110,14 +111,6 @@ export default function LoginPage() {
                     Welcome back.
                   </h1>
                   <p>Sign in to return to your workflow canvas.</p>
-                </div>
-                <div className="auth-honesty">
-                  <span className="bolt" aria-hidden="true">
-                    ϟ
-                  </span>
-                  <p>
-                    Local prototype session. Accounts and workflows are stored in this browser.
-                  </p>
                 </div>
                 <form noValidate onSubmit={submitLogin} className="auth-form">
                   <AuthField label="Email" id="login-email" error={errors.email}>
@@ -239,11 +232,11 @@ export default function LoginPage() {
                     <span>
                       <Check size={20} />
                     </span>
-                    <p className="eyebrow">Front-end demo complete</p>
+                    <p className="eyebrow">Request received</p>
                     <h1 id="auth-title" className="display">
                       Check your inbox.
                     </h1>
-                    <p>No reset email was sent because authentication is not connected yet.</p>
+                    <p>Password reset instructions were sent if an account exists for {email}.</p>
                     <button
                       className="button button-secondary"
                       onClick={() => {
@@ -261,7 +254,7 @@ export default function LoginPage() {
                       <h1 id="auth-title" className="display">
                         Find your account.
                       </h1>
-                      <p>Enter the email you would use for FlowForge.</p>
+                      <p>Enter the email you used for FlowForge.</p>
                     </div>
                     <form noValidate onSubmit={submitReset} className="auth-form">
                       <AuthField label="Email" id="reset-email" error={errors.email}>
@@ -285,7 +278,7 @@ export default function LoginPage() {
                         {loading ? (
                           <>
                             <LoaderCircle className="contact-spinner" size={16} />
-                            Preparing demo…
+                            Sending…
                           </>
                         ) : (
                           <>
@@ -295,7 +288,6 @@ export default function LoginPage() {
                         )}
                       </button>
                     </form>
-                    <p className="reset-note">UI demo only. No email will be sent or stored.</p>
                   </>
                 )}
               </div>

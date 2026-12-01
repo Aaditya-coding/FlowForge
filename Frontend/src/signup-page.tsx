@@ -92,10 +92,9 @@ export default function SignupPage() {
       await register(values.name, values.email, values.password);
       setStatus("success");
       timers.current.push(window.setTimeout(() => navigate("/app"), 1100));
-    } catch (reason) {
+   } catch (error) {
       setErrors({
-        email:
-          reason instanceof Error ? reason.message : "Account creation could not be completed.",
+        email: error instanceof Error ? error.message : "Account creation could not be completed.",
       });
       setStatus("idle");
     }
