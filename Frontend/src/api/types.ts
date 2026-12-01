@@ -107,6 +107,7 @@ export type AuthUser = {
   name: string;
   email: string;
   initials: string;
+  avatarUrl?: string;
 };
 
 export type AuthResult = { token: string; user: AuthUser };

@@ -180,7 +180,13 @@ export function AppLayout() {
               onClick={() => setSidebarUserOpen(!sidebarUserOpen)}
               aria-expanded={sidebarUserOpen}
             >
-              <span>{user?.initials ?? "?"}</span>
+              <span>
+                {user?.avatarUrl ? (
+                  <img src={user.avatarUrl} alt={user.name} />
+                ) : (
+                  (user?.initials ?? "?")
+                )}
+              </span>
               <b>
                 {user?.name ?? "User"}
                 <small>{user?.email ?? ""}</small>
@@ -275,7 +281,11 @@ export function AppLayout() {
                 aria-label="Open user menu"
                 aria-expanded={topUserOpen}
               >
-                {user?.initials ?? "?"}
+                {user?.avatarUrl ? (
+                  <img src={user.avatarUrl} alt={user.name} />
+                ) : (
+                  (user?.initials ?? "?")
+                )}
               </button>
               {topUserOpen && (
                 <div className="product-top-user-menu">
