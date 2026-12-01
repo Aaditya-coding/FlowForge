@@ -220,7 +220,9 @@ export function Navbar() {
                   aria-expanded={userMenuOpen}
                   aria-haspopup="menu"
                 >
-                  <span className="nav-user-avatar">{user.initials}</span>
+                  <span className="nav-user-avatar">
+                    {user.avatarUrl ? <img src={user.avatarUrl} alt={user.name} /> : user.initials}
+                  </span>
                   <span className="nav-user-name">{user.name}</span>
                   <ChevronDown size={13} />
                 </button>
@@ -311,7 +313,9 @@ export function Navbar() {
             {isLoggedIn && user ? (
               <div className="pt-3">
                 <div className="mobile-user-card">
-                  <span className="nav-user-avatar">{user.initials}</span>
+                  <span className="nav-user-avatar">
+                    {user.avatarUrl ? <img src={user.avatarUrl} alt={user.name} /> : user.initials}
+                  </span>
                   <div>
                     <strong>{user.name}</strong>
                     <small>{user.email}</small>

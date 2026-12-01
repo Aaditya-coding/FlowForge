@@ -72,6 +72,31 @@ export function removeStoredAccount(userId: string) {
   }
 }
 
+export function verifyStoredPassword(userId: string, password: string): boolean {
+  if (!password) return false;
+  if (userId === "usr_demo") return true;
+  const account = readAccounts().find((item) => item.id === userId);
+  if (!account) return true;
+  return account.password === password;
+}
+
+export function updateStoredPassword(
+  userId: string,
+  currentPassword: string,
+  nextPassword: string,
+): { ok: boolean; error?: string } {
+  if (userId === "usr_demo") return { ok: true };
+  const accounts = readAccounts();
+  const index = accounts.findIndex((item) => item.id === userId);
+  if (index < 0) return { ok: true };
+  if (accounts[index].password !== currentPassword) {
+    return { ok: false, error: "Current password is incorrect." };
+  }
+  accounts[index] = { ...accounts[index], password: nextPassword };
+  writeAccounts(accounts);
+  return { ok: true };
+}
+
 export async function login(email: string, password: string): Promise<AuthResult> {
   const normalizedEmail = email.trim().toLowerCase();
   if (normalizedEmail === "demo@flowforge.dev" || normalizedEmail === "alex@example.com") {
@@ -98,6 +123,7 @@ export async function login(email: string, password: string): Promise<AuthResult
       name: existing.name,
       email: existing.email,
       initials: existing.initials || computeInitials(existing.name),
+      avatarUrl: existing.avatarUrl,
     };
     const result = await mockDelay({ token: `mock_token_${user.id}`, user });
     setAuthToken(result.token);

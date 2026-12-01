@@ -14,7 +14,7 @@ type AuthContextValue = {
   user: AuthUser | null;
   login: (email: string, password: string, remember?: boolean) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
-  updateProfile: (name: string, email: string) => void;
+  updateProfile: (name: string, email: string, avatarUrl?: string | null) => void;
   deleteCurrentAccount: () => void;
   signOut: () => void;
 };
@@ -78,14 +78,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         persistSession(result, true);
         setSession(result);
       },
-      updateProfile: (name, email) => {
+      updateProfile: (name, email, avatarUrl) => {
         setSession((current) => {
           if (!current) return current;
+          const nextAvatar =
+            avatarUrl === null
+              ? undefined
+              : avatarUrl !== undefined
+                ? avatarUrl
+                : current.user.avatarUrl;
           const updatedUser: AuthUser = {
             ...current.user,
             name: name.trim() || current.user.name,
             email: email.trim() || current.user.email,
             initials: computeInitials(name.trim() || current.user.name),
+            avatarUrl: nextAvatar,
           };
           const updatedSession = { ...current, user: updatedUser };
           const remembered = Boolean(localStorage.getItem(SESSION_KEY));

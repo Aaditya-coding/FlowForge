@@ -162,12 +162,22 @@
   height: 32px;
   display: grid;
   place-items: center;
+  overflow: hidden;
   color: var(--paper-warm);
   background: var(--accent);
   border: 0;
   border-radius: 50%;
   font-family: var(--mono);
   font-size: 10px;
+}
+
+.product-user-card > span img,
+.product-top-avatar img,
+.settings-avatar-row > span img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
 }
 
 .product-user-card > b {
@@ -4479,6 +4489,7 @@
 
 .settings-avatar-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
   margin-bottom: 19px;
@@ -4487,19 +4498,30 @@
 }
 
 .settings-avatar-row > span {
-  width: 48px;
-  height: 48px;
+  width: 52px;
+  height: 52px;
+  flex: 0 0 auto;
   display: grid;
   place-items: center;
+  overflow: hidden;
   color: var(--paper-warm);
   background: var(--accent);
   border-radius: 50%;
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: 12px;
 }
 
-.settings-avatar-row > div {
+.settings-avatar-row > div:not(.settings-avatar-actions) {
   display: grid;
+  flex: 1;
+  min-width: 180px;
+}
+
+.settings-avatar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .settings-avatar-row strong {

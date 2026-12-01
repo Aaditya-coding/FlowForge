@@ -1,3 +1,4 @@
+import { updateStoredPassword, verifyStoredPassword } from "./auth";
 import {
   getActiveUser,
   getActiveUserId,
@@ -142,10 +143,20 @@ export async function saveProfile(_name: string, _email: string): Promise<void> 
   return mockDelay(undefined);
 }
 
-export async function changePassword(_current: string, _next: string): Promise<void> {
+export async function changePassword(current: string, next: string): Promise<void> {
+  const result = updateStoredPassword(getActiveUserId(), current, next);
+  if (!result.ok) {
+    return mockFailure(result.error ?? "Current password is incorrect.");
+  }
   return mockDelay(undefined);
 }
 
-export async function deleteAccount(): Promise<void> {
+export async function deleteAccount(password: string): Promise<void> {
+  if (!password) {
+    return mockFailure("Enter your password to confirm.");
+  }
+  if (!verifyStoredPassword(getActiveUserId(), password)) {
+    return mockFailure("Incorrect password. Please try again.");
+  }
   return mockDelay(undefined);
 }

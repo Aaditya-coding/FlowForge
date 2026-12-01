@@ -1,7 +1,8 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
   Bell,
+  Camera,
   Check,
   ChevronRight,
   CircleUserRound,
@@ -48,7 +49,7 @@ const tabs: { id: SettingsTab; label: string; icon: typeof CircleUserRound }[] =
   { id: "keys", label: "API keys", icon: KeyRound },
   { id: "connections", label: "Connections", icon: Link2 },
   { id: "notifications", label: "Notifications", icon: Bell },
-  { id: "danger", label: "Danger zone", icon: ShieldAlert },
+  { id: "danger", label: "Delete account", icon: ShieldAlert },
 ];
 
 const connectionIcons: Record<ConnectionRecord["id"], typeof Mail> = {
@@ -142,10 +143,42 @@ function SignOutButton() {
   );
 }
 
+async function readAvatarFile(file: File): Promise<string> {
+  if (!file.type.startsWith("image/")) {
+    throw new Error("Please select an image file (PNG, JPG, WebP, or GIF).");
+  }
+  const objectUrl = URL.createObjectURL(file);
+  try {
+    const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error("Could not read that image file."));
+      img.src = objectUrl;
+    });
+    const size = 240;
+    const canvas = document.createElement("canvas");
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Could not process that image.");
+    const minSide = Math.min(image.naturalWidth, image.naturalHeight);
+    const sx = Math.max(0, (image.naturalWidth - minSide) / 2);
+    const sy = Math.max(0, (image.naturalHeight - minSide) / 2);
+    ctx.drawImage(image, sx, sy, minSide, minSide, 0, 0, size, size);
+    const webp = canvas.toDataURL("image/webp", 0.88);
+    return webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/jpeg", 0.88);
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 function ProfileSettings({ notify }: { notify: (message: string) => void }) {
   const { user, updateProfile } = useAuth();
   const [name, setName] = useState(user?.name ?? "");
   const [email, setEmail] = useState(user?.email ?? "");
+  const [avatarUrl, setAvatarUrl] = useState<string | undefined>(user?.avatarUrl);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [passwords, setPasswords] = useState({ current: "", next: "", confirm: "" });
   const [showPasswords, setShowPasswords] = useState({
     current: false,
@@ -163,10 +196,31 @@ function ProfileSettings({ notify }: { notify: (message: string) => void }) {
         .toUpperCase(),
     [name],
   );
+  const handleAvatarChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setPhotoBusy(true);
+    try {
+      const dataUrl = await readAvatarFile(file);
+      setAvatarUrl(dataUrl);
+      updateProfile(name, email, dataUrl);
+      notify("Profile photo updated.");
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : "Could not upload that photo.");
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+  const removeAvatar = () => {
+    setAvatarUrl(undefined);
+    updateProfile(name, email, null);
+    notify("Profile photo removed.");
+  };
   const saveProfileForm = async (event: FormEvent) => {
     event.preventDefault();
     await saveProfile(name, email);
-    updateProfile(name, email);
+    updateProfile(name, email, avatarUrl ?? null);
     notify("Profile changes saved.");
   };
   const updatePassword = async (event: FormEvent) => {
@@ -174,9 +228,13 @@ function ProfileSettings({ notify }: { notify: (message: string) => void }) {
     if (!passwords.current || passwords.next.length < 8)
       return notify("Enter your current password and a new password with at least 8 characters.");
     if (passwords.next !== passwords.confirm) return notify("The new passwords do not match.");
-    await changePassword(passwords.current, passwords.next);
-    setPasswords({ current: "", next: "", confirm: "" });
-    notify("Password updated in this local session.");
+    try {
+      await changePassword(passwords.current, passwords.next);
+      setPasswords({ current: "", next: "", confirm: "" });
+      notify("Password updated in this local session.");
+    } catch (reason) {
+      notify(reason instanceof Error ? reason.message : "Could not update password.");
+    }
   };
   return (
     <div className="settings-section">
@@ -186,10 +244,45 @@ function ProfileSettings({ notify }: { notify: (message: string) => void }) {
       />
       <form className="settings-card profile-settings-card" onSubmit={saveProfileForm}>
         <div className="settings-avatar-row">
-          <span>{initials || "?"}</span>
+          <span>
+            {avatarUrl ? (
+              <img src={avatarUrl} alt={name || "Profile photo"} />
+            ) : (
+              initials || "?"
+            )}
+          </span>
           <div>
-            <strong>Avatar initials</strong>
-            <p>Initials update automatically from your display name.</p>
+            <strong>Profile photo</strong>
+            <p>Upload a photo or use your display name initials ({initials || "?"}).</p>
+          </div>
+          <div className="settings-avatar-actions">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              onChange={(event) => void handleAvatarChange(event)}
+              aria-label="Upload profile photo"
+            />
+            <button
+              type="button"
+              className="product-button product-button-secondary"
+              disabled={photoBusy}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Camera size={14} />
+              {photoBusy ? "Uploading…" : avatarUrl ? "Change photo" : "Upload photo"}
+            </button>
+            {avatarUrl && (
+              <button
+                type="button"
+                className="product-button product-button-secondary"
+                onClick={removeAvatar}
+              >
+                <Trash2 size={14} />
+                Remove
+              </button>
+            )}
           </div>
         </div>
         <div className="settings-two-fields">
@@ -555,14 +648,31 @@ function NotificationSettings({
 function DangerSettings() {
   const { deleteCurrentAccount } = useAuth();
   const navigate = useNavigate();
-  const [confirmation, setConfirmation] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const handleDelete = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!password) return;
+    setBusy(true);
+    setError("");
+    try {
+      await deleteAccount(password);
+      deleteCurrentAccount();
+      navigate("/login");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not delete account.");
+      setBusy(false);
+    }
+  };
   return (
     <div className="settings-section">
       <SettingsHeading
-        title="Danger zone"
-        description="Irreversible workspace and account actions."
+        title="Delete account"
+        description="Permanently remove your account and local workspace data."
       />
-      <section className="settings-card danger-settings">
+      <form className="settings-card danger-settings" onSubmit={(event) => void handleDelete(event)}>
         <header>
           <span>
             <ShieldAlert />
@@ -575,31 +685,46 @@ function DangerSettings() {
         <div className="danger-warning">
           <AlertTriangle />
           <p>
-            Type <strong>DELETE</strong> to confirm. This action is presented as irreversible.
+            Enter your <strong>password</strong> to confirm. This action cannot be undone.
           </p>
         </div>
-        <SettingsField label="Confirmation">
-          <input
-            value={confirmation}
-            onChange={(event) => setConfirmation(event.target.value)}
-            placeholder="Type DELETE"
-          />
+        <SettingsField label="Password">
+          <div className="settings-password-input">
+            <input
+              type={showPassword ? "text" : "password"}
+              value={password}
+              onChange={(event) => {
+                setPassword(event.target.value);
+                if (error) setError("");
+              }}
+              placeholder="Enter your password"
+              autoComplete="current-password"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+            >
+              {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </div>
         </SettingsField>
+        {error && (
+          <p className="product-inline-error" role="alert">
+            {error}
+          </p>
+        )}
         <div className="settings-card-actions">
           <button
+            type="submit"
             className="settings-danger-button"
-            disabled={confirmation !== "DELETE"}
-            onClick={async () => {
-              await deleteAccount();
-              deleteCurrentAccount();
-              navigate("/login");
-            }}
+            disabled={!password || busy}
           >
             <Trash2 />
-            Delete account
+            {busy ? "Deleting…" : "Delete account"}
           </button>
         </div>
-      </section>
+      </form>
     </div>
   );
 }
