@@ -212,6 +212,7 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
   const [loading, setLoading] = useState(!isNew);
   const [loadError, setLoadError] = useState("");
   const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(false);
   const [saving, setSaving] = useState(false);
   const [savedLabel, setSavedLabel] = useState(isNew ? "Draft" : "Saved");
   const [selectedId, setSelectedId] = useState("");
@@ -233,7 +234,7 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
   const [historyIndex, setHistoryIndex] = useState(-1);
 
   const selectedNode = nodes.find((node) => node.id === selectedId);
-  const blocker = useBlocker(dirty);
+  const blocker = useBlocker(() => dirtyRef.current);
 
   useEffect(() => {
     if (blocker.state === "blocked") {
@@ -275,6 +276,7 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
   }, [id, isNew]);
 
   const markDirty = useCallback(() => {
+    dirtyRef.current = true;
     setDirty(true);
     setSavedLabel("Unsaved changes");
   }, []);
@@ -312,11 +314,11 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
         );
         workflowId.current = workflow.id;
         hasSavedOnServer.current = true;
+        dirtyRef.current = false;
         setDirty(false);
         setSavedLabel("Saved");
         if (showToast) setToast({ text: "Workflow saved." });
-        if (wasNew)
-          window.setTimeout(() => navigate(`/app/workflows/${workflow.id}`, { replace: true }), 0);
+        if (wasNew) navigate(`/app/workflows/${workflow.id}`, { replace: true });
       } catch (reason) {
         setToast({ text: reason instanceof Error ? reason.message : "Save failed." });
       } finally {
