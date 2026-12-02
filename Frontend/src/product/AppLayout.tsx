@@ -35,13 +35,15 @@ const navigation = [
 
 const pageCommands = navigation.map((item) => ({ label: item.label, to: item.to, group: "Pages" }));
 
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function breadcrumb(pathname: string) {
   const parts = pathname.split("/").filter(Boolean).slice(1);
   if (!parts.length) return ["Dashboard"];
-  return parts.map((part) =>
+  return parts.map((part, index) =>
     part === "new"
       ? "New workflow"
-      : part.startsWith("wf_")
+      : part.startsWith("wf_") || (parts[index - 1] === "workflows" && uuidPattern.test(part))
         ? "Builder"
         : part.startsWith("run_")
           ? "Execution detail"

@@ -21,6 +21,10 @@ export type Edge = {
 export type Workflow = {
   id: string;
   name: string;
+  description?: string;
+  schedule?: string;
+  errorHandling?: string;
+  userId?: string;
   status: WorkflowStatus;
   nodes: Node[];
   edges: Edge[];

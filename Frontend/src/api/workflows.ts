@@ -1,21 +1,14 @@
 import {
+  apiRequest,
   getActiveUserId,
   mockDelay,
-  mockFailure,
   readUserStorage,
   writeUserStorage,
 } from "./client";
-import { executionStore, workflowStore } from "./mock-data";
+import { executionStore } from "./mock-data";
 import type { Execution, Workflow } from "./types";
 
-function loadWorkflows(): Workflow[] {
-  return readUserStorage<Workflow[]>("workflows", () =>
-    getActiveUserId() === "usr_demo" ? structuredClone(workflowStore) : [],
-  );
-}
-
-function saveWorkflowList(workflows: Workflow[]) {
-  writeUserStorage("workflows", workflows);
+function notifyWorkflowsChanged() {
   window.dispatchEvent(new Event("flowforge:workflows-changed"));
 }
 
@@ -26,39 +19,52 @@ function loadExecutions(): Execution[] {
 }
 
 export async function getWorkflows(): Promise<Workflow[]> {
-  return mockDelay(structuredClone(loadWorkflows()));
+  return apiRequest<Workflow[]>("/workflows");
 }
 
 export async function getWorkflow(id: string): Promise<Workflow> {
-  const workflow = loadWorkflows().find((item) => item.id === id);
-  return workflow ? mockDelay(structuredClone(workflow)) : mockFailure("Workflow not found.");
+  return apiRequest<Workflow>(`/workflows/${encodeURIComponent(id)}`);
 }
 
-export async function saveWorkflow(input: Workflow): Promise<Workflow> {
-  const workflows = loadWorkflows();
-  const workflow = { ...structuredClone(input), updatedAt: new Date().toISOString() };
-  const index = workflows.findIndex((item) => item.id === workflow.id);
-  if (index >= 0) workflows[index] = workflow;
-  else workflows.unshift(workflow);
-  saveWorkflowList(workflows);
-  return mockDelay(structuredClone(workflow));
+export async function saveWorkflow(input: Workflow, isNew = false): Promise<Workflow> {
+  const payload = {
+    name: input.name,
+    description: input.description ?? "",
+    status: input.status,
+    trigger: input.trigger,
+    schedule: input.schedule ?? "Trigger controlled",
+    errorHandling: input.errorHandling ?? "Stop and notify",
+    nodes: input.nodes,
+    edges: input.edges,
+  };
+
+  const shouldCreate = isNew || !input.id || input.id.startsWith("wf_");
+  const saved = shouldCreate
+    ? await apiRequest<Workflow>("/workflows", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      })
+    : await apiRequest<Workflow>(`/workflows/${encodeURIComponent(input.id)}`, {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+
+  notifyWorkflowsChanged();
+  return saved;
 }
 
 export async function deleteWorkflow(id: string): Promise<void> {
-  const workflows = loadWorkflows();
-  const index = workflows.findIndex((item) => item.id === id);
-  if (index < 0) return mockFailure("Workflow not found.");
-  workflows.splice(index, 1);
-  saveWorkflowList(workflows);
-  return mockDelay(undefined);
+  await apiRequest<{ message: string }>(`/workflows/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+  notifyWorkflowsChanged();
 }
 
 export async function runWorkflow(id: string): Promise<Execution> {
-  const workflow = loadWorkflows().find((item) => item.id === id);
-  if (!workflow) return mockFailure("Workflow not found.");
+  const workflow = await getWorkflow(id);
   const execution: Execution = {
     id: `run_${Date.now()}`,
-    workflowId: id,
+    workflowId: workflow.id,
     status: "running",
     startedAt: new Date().toISOString(),
     durationMs: 0,

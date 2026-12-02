@@ -121,3 +121,199 @@
 **Error Responses:**
 * `400 Bad Request` — `{ "message": "Email is required." }`
 * `404 Not Found` — `{ "message": "No account found with that email." }`
+
+---
+
+# FlowForge API Contracts — Workflows (`/workflows`)
+
+**Base URL:** `http://localhost:5000`
+**Authentication:** All `/workflows` endpoints require `Authorization: Bearer <jwt_token>`.
+
+**Common Auth Error (`401 Unauthorized`):**
+* `{ "message": "Unauthorized: No token provided." }`
+* `{ "message": "Unauthorized: Invalid or expired token." }`
+
+---
+
+## 1. List Workflows
+* **Endpoint:** `GET /workflows`
+* **Auth Required:** Yes (`Authorization: Bearer <jwt_token>`)
+* **Behavior:** Returns all workflows belonging to the authenticated user (`req.user.id`), ordered by `updatedAt` descending.
+
+**Success Response (`200 OK`):**
+```json
+[
+  {
+    "id": "550e8400-e29b-41d4-a716-446655440000",
+    "userId": "1",
+    "name": "Lead Enrichment Pipeline",
+    "description": "Enriches incoming CRM leads and notifies Slack",
+    "status": "active",
+    "trigger": "Webhook trigger",
+    "schedule": "Trigger controlled",
+    "errorHandling": "Stop and notify",
+    "nodes": [
+      {
+        "id": "node_1",
+        "type": "trigger",
+        "label": "Webhook trigger",
+        "position": { "x": 80, "y": 180 },
+        "config": {}
+      }
+    ],
+    "edges": [],
+    "updatedAt": "2026-12-02T06:00:00.000Z"
+  }
+]
+```
+
+**Error Responses:**
+* `401 Unauthorized` — Missing, invalid, or expired JWT token.
+
+---
+
+## 2. Get Workflow By ID
+* **Endpoint:** `GET /workflows/:id`
+* **Auth Required:** Yes (`Authorization: Bearer <jwt_token>`)
+
+**Success Response (`200 OK`):**
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "userId": "1",
+  "name": "Lead Enrichment Pipeline",
+  "description": "Enriches incoming CRM leads and notifies Slack",
+  "status": "active",
+  "trigger": "Webhook trigger",
+  "schedule": "Trigger controlled",
+  "errorHandling": "Stop and notify",
+  "nodes": [],
+  "edges": [],
+  "updatedAt": "2026-12-02T06:00:00.000Z"
+}
+```
+
+**Error Responses:**
+* `400 Bad Request` — `{ "message": "Invalid workflow ID format." }`
+* `401 Unauthorized` — Missing, invalid, or expired JWT token.
+* `403 Forbidden` — `{ "message": "Forbidden: You do not have access to this workflow." }`
+* `404 Not Found` — `{ "message": "Workflow not found." }`
+
+---
+
+## 3. Create Workflow
+* **Endpoint:** `POST /workflows`
+* **Auth Required:** Yes (`Authorization: Bearer <jwt_token>`)
+
+**Request Body (`application/json`):**
+```json
+{
+  "name": "Lead Enrichment Pipeline",
+  "description": "Enriches incoming CRM leads and notifies Slack",
+  "status": "draft",
+  "trigger": "Manual trigger",
+  "schedule": "Trigger controlled",
+  "errorHandling": "Stop and notify",
+  "nodes": [
+    {
+      "id": "node_1",
+      "type": "trigger",
+      "label": "Manual trigger",
+      "position": { "x": 80, "y": 180 },
+      "config": {}
+    }
+  ],
+  "edges": []
+}
+```
+* Required: `name` (non-empty string).
+* Optional (with defaults): `description` (`""`), `status` (`"draft"`, one of `"draft" | "active" | "paused"`), `trigger` (`"Manual trigger"`), `schedule` (`"Trigger controlled"`), `errorHandling` (`"Stop and notify"`), `nodes` (`[]` array), `edges` (`[]` array).
+
+**Success Response (`201 Created`):**
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "userId": "1",
+  "name": "Lead Enrichment Pipeline",
+  "description": "Enriches incoming CRM leads and notifies Slack",
+  "status": "draft",
+  "trigger": "Manual trigger",
+  "schedule": "Trigger controlled",
+  "errorHandling": "Stop and notify",
+  "nodes": [
+    {
+      "id": "node_1",
+      "type": "trigger",
+      "label": "Manual trigger",
+      "position": { "x": 80, "y": 180 },
+      "config": {}
+    }
+  ],
+  "edges": [],
+  "updatedAt": "2026-12-02T06:00:00.000Z"
+}
+```
+
+**Error Responses:**
+* `400 Bad Request` — Validation error (e.g., `{ "message": "Workflow name must be a non-empty string." }`, `{ "message": "Nodes must be an array." }`, `{ "message": "Edges must be an array." }`, `{ "message": "Status must be one of 'draft', 'active', or 'paused'." }`).
+* `401 Unauthorized` — Missing, invalid, or expired JWT token.
+
+---
+
+## 4. Update Workflow
+* **Endpoint:** `PUT /workflows/:id`
+* **Auth Required:** Yes (`Authorization: Bearer <jwt_token>`)
+
+**Request Body (`application/json`):**
+Any subset or full set of workflow fields (`name`, `description`, `status`, `trigger`, `schedule`, `errorHandling`, `nodes`, `edges`). Updates `updated_at` to `CURRENT_TIMESTAMP`.
+
+```json
+{
+  "name": "Lead Enrichment Pipeline v2",
+  "status": "active",
+  "nodes": [],
+  "edges": []
+}
+```
+
+**Success Response (`200 OK`):**
+```json
+{
+  "id": "550e8400-e29b-41d4-a716-446655440000",
+  "userId": "1",
+  "name": "Lead Enrichment Pipeline v2",
+  "description": "Enriches incoming CRM leads and notifies Slack",
+  "status": "active",
+  "trigger": "Manual trigger",
+  "schedule": "Trigger controlled",
+  "errorHandling": "Stop and notify",
+  "nodes": [],
+  "edges": [],
+  "updatedAt": "2026-12-02T06:05:00.000Z"
+}
+```
+
+**Error Responses:**
+* `400 Bad Request` — Invalid UUID format or invalid field values (`name`, `status`, `nodes`, `edges`, etc.).
+* `401 Unauthorized` — Missing, invalid, or expired JWT token.
+* `403 Forbidden` — `{ "message": "Forbidden: You do not have access to this workflow." }`
+* `404 Not Found` — `{ "message": "Workflow not found." }`
+
+---
+
+## 5. Delete Workflow
+* **Endpoint:** `DELETE /workflows/:id`
+* **Auth Required:** Yes (`Authorization: Bearer <jwt_token>`)
+
+**Success Response (`200 OK`):**
+```json
+{
+  "message": "Workflow deleted successfully"
+}
+```
+
+**Error Responses:**
+* `400 Bad Request` — `{ "message": "Invalid workflow ID format." }`
+* `401 Unauthorized` — Missing, invalid, or expired JWT token.
+* `403 Forbidden` — `{ "message": "Forbidden: You do not have access to this workflow." }`
+* `404 Not Found` — `{ "message": "Workflow not found." }`

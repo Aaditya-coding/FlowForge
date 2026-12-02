@@ -62,7 +62,12 @@ function clearUserScopedCache(userId: string) {
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState(readSession);
+  const [session, setSession] = useState<AuthResult | null>(() => {
+    const initial = readSession();
+    setAuthToken(initial?.token ?? null);
+    setActiveUser(initial?.user ?? null);
+    return initial;
+  });
 
   useEffect(() => {
     setAuthToken(session?.token ?? null);
