@@ -199,10 +199,13 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
   const clipboard = useRef<CanvasNode[]>([]);
   const generatedTimers = useRef<number[]>([]);
   const workflowId = useRef(isNew ? `wf_${Date.now()}` : id);
+  const hasSavedOnServer = useRef(!isNew);
   const initialAi = isNew && searchParams.get("ai") === "1";
   const initialPrompt = searchParams.get("prompt") ?? "";
   const [name, setName] = useState(isNew ? "Untitled workflow" : "");
   const [description, setDescription] = useState("");
+  const [schedule, setSchedule] = useState("Trigger controlled");
+  const [errorHandling, setErrorHandling] = useState("Stop and notify");
   const [status, setStatus] = useState<Workflow["status"]>(isNew ? "draft" : "draft");
   const [nodes, setNodes, applyNodeChanges] = useNodesState<CanvasNode>([]);
   const [edges, setEdges, applyEdgeChanges] = useEdgesState<CanvasEdge>([]);
@@ -252,9 +255,14 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
 
   useEffect(() => {
     if (isNew) return;
+    workflowId.current = id;
+    hasSavedOnServer.current = true;
     getWorkflow(id)
       .then((workflow) => {
         setName(workflow.name);
+        setDescription(workflow.description ?? "");
+        setSchedule(workflow.schedule ?? "Trigger controlled");
+        setErrorHandling(workflow.errorHandling ?? "Stop and notify");
         setStatus(workflow.status);
         setNodes(workflow.nodes.map(apiNodeToCanvas));
         setEdges(workflow.edges.map(apiEdgeToCanvas));
@@ -285,20 +293,29 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
     async (showToast = true) => {
       setSaving(true);
       try {
-        const workflow = await saveWorkflow({
-          id: workflowId.current,
-          name: name.trim() || "Untitled workflow",
-          status,
-          trigger:
-            nodes.find((node) => node.data.nodeType === "trigger")?.data.label ?? "Manual trigger",
-          updatedAt: new Date().toISOString(),
-          nodes: nodes.map(canvasNodeToApi),
-          edges: edges.map(canvasEdgeToApi),
-        });
+        const wasNew = !hasSavedOnServer.current;
+        const workflow = await saveWorkflow(
+          {
+            id: workflowId.current,
+            name: name.trim() || "Untitled workflow",
+            description,
+            schedule,
+            errorHandling,
+            status,
+            trigger:
+              nodes.find((node) => node.data.nodeType === "trigger")?.data.label ?? "Manual trigger",
+            updatedAt: new Date().toISOString(),
+            nodes: nodes.map(canvasNodeToApi),
+            edges: edges.map(canvasEdgeToApi),
+          },
+          wasNew,
+        );
+        workflowId.current = workflow.id;
+        hasSavedOnServer.current = true;
         setDirty(false);
         setSavedLabel("Saved");
         if (showToast) setToast({ text: "Workflow saved." });
-        if (isNew)
+        if (wasNew)
           window.setTimeout(() => navigate(`/app/workflows/${workflow.id}`, { replace: true }), 0);
       } catch (reason) {
         setToast({ text: reason instanceof Error ? reason.message : "Save failed." });
@@ -306,15 +323,15 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
         setSaving(false);
       }
     },
-    [edges, isNew, name, navigate, nodes, status],
+    [description, edges, errorHandling, name, navigate, nodes, schedule, status],
   );
 
   useEffect(() => {
-    if (!dirty || isNew || running) return;
+    if (!dirty || !hasSavedOnServer.current || running) return;
     setSavedLabel("Autosave pending");
     const timer = window.setTimeout(() => void persist(false), 1800);
     return () => window.clearTimeout(timer);
-  }, [dirty, isNew, persist, running]);
+  }, [dirty, persist, running]);
 
   const onNodesChange = useCallback(
     (changes: NodeChangeset<CanvasNode>) => {
@@ -493,11 +510,11 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
       );
     }
     try {
-      if (dirty || isNew) await persist(false);
+      if (dirty || !hasSavedOnServer.current) await persist(false);
       const execution = await runWorkflow(workflowId.current);
-      setToast({ text: "Run complete", runId: execution.id });
+      setToast({ text: "Preview run complete (simulated)", runId: execution.id });
     } catch {
-      setToast({ text: "Run animation complete. Save the workflow to record it." });
+      setToast({ text: "Preview run complete. Save the workflow to record it." });
     }
     setRunning(false);
   };
@@ -696,9 +713,14 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
           <span />
           <b>Active</b>
         </label>
-        <button className="builder-run-button" onClick={() => void run()} disabled={running}>
+        <button
+          className="builder-run-button"
+          onClick={() => void run()}
+          disabled={running}
+          title="Simulated local preview (real execution runs in B6)"
+        >
           <Zap />
-          {running ? "Running…" : "Run"}
+          {running ? "Previewing…" : "Run preview"}
         </button>
       </header>
       <div className="builder-workspace">
@@ -850,12 +872,22 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
           setTab={setInspectorTab}
           name={name}
           description={description}
+          schedule={schedule}
+          errorHandling={errorHandling}
           setName={(value) => {
             setName(value);
             markDirty();
           }}
           setDescription={(value) => {
             setDescription(value);
+            markDirty();
+          }}
+          setSchedule={(value) => {
+            setSchedule(value);
+            markDirty();
+          }}
+          setErrorHandling={(value) => {
+            setErrorHandling(value);
             markDirty();
           }}
           updateNode={updateSelected}
@@ -966,8 +998,12 @@ function Inspector({
   setTab,
   name,
   description,
+  schedule,
+  errorHandling,
   setName,
   setDescription,
+  setSchedule,
+  setErrorHandling,
   updateNode,
   updateConfig,
   close,
@@ -977,8 +1013,12 @@ function Inspector({
   setTab: (tab: "settings" | "retry" | "output") => void;
   name: string;
   description: string;
+  schedule: string;
+  errorHandling: string;
   setName: (value: string) => void;
   setDescription: (value: string) => void;
+  setSchedule: (value: string) => void;
+  setErrorHandling: (value: string) => void;
   updateNode: (changes: Partial<BuilderNodeData>) => void;
   updateConfig: (key: string, value: unknown) => void;
   close: () => void;
@@ -1021,8 +1061,12 @@ function Inspector({
           <WorkflowSettings
             name={name}
             description={description}
+            schedule={schedule}
+            errorHandling={errorHandling}
             setName={setName}
             setDescription={setDescription}
+            setSchedule={setSchedule}
+            setErrorHandling={setErrorHandling}
           />
         ) : tab === "settings" ? (
           <NodeSettings node={node} updateNode={updateNode} updateConfig={updateConfig} />
@@ -1039,13 +1083,21 @@ function Inspector({
 function WorkflowSettings({
   name,
   description,
+  schedule,
+  errorHandling,
   setName,
   setDescription,
+  setSchedule,
+  setErrorHandling,
 }: {
   name: string;
   description: string;
+  schedule: string;
+  errorHandling: string;
   setName: (value: string) => void;
   setDescription: (value: string) => void;
+  setSchedule: (value: string) => void;
+  setErrorHandling: (value: string) => void;
 }) {
   return (
     <div className="inspector-fields">
@@ -1064,7 +1116,7 @@ function WorkflowSettings({
       </label>
       <label>
         Schedule
-        <select defaultValue="Trigger controlled">
+        <select value={schedule} onChange={(event) => setSchedule(event.target.value)}>
           <option>Trigger controlled</option>
           <option>Weekdays</option>
           <option>Hourly</option>
@@ -1072,7 +1124,7 @@ function WorkflowSettings({
       </label>
       <label>
         Error handling
-        <select defaultValue="Stop and notify">
+        <select value={errorHandling} onChange={(event) => setErrorHandling(event.target.value)}>
           <option>Stop and notify</option>
           <option>Continue next step</option>
           <option>Run fallback path</option>
@@ -1328,7 +1380,7 @@ function RunLog({
     <section className={`builder-run-log ${open ? "open" : ""}`}>
       <button className="run-log-handle" onClick={toggle}>
         {open ? <PanelBottomClose /> : <PanelBottomOpen />}
-        <strong>Run log</strong>
+        <strong>Run log (Local preview)</strong>
         {running && (
           <span>
             <i />
@@ -1341,7 +1393,10 @@ function RunLog({
       {open && (
         <div className="run-log-entries">
           {!entries.length ? (
-            <p>Run the workflow to stream step-level input, output, retries, and duration.</p>
+            <p>
+              Run a local preview to inspect simulated step-level input, output, retries, and
+              duration.
+            </p>
           ) : (
             entries.map((entry, index) => (
               <details key={entry.id}>

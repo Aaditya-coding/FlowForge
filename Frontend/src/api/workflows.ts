@@ -34,10 +34,14 @@ export async function getWorkflow(id: string): Promise<Workflow> {
   return workflow ? mockDelay(structuredClone(workflow)) : mockFailure("Workflow not found.");
 }
 
-export async function saveWorkflow(input: Workflow): Promise<Workflow> {
+export async function saveWorkflow(input: Workflow, isNew = false): Promise<Workflow> {
   const workflows = loadWorkflows();
-  const workflow = { ...structuredClone(input), updatedAt: new Date().toISOString() };
-  const index = workflows.findIndex((item) => item.id === workflow.id);
+  const workflow = {
+    ...structuredClone(input),
+    id: input.id || `wf_${Date.now()}`,
+    updatedAt: new Date().toISOString(),
+  };
+  const index = isNew ? -1 : workflows.findIndex((item) => item.id === workflow.id);
   if (index >= 0) workflows[index] = workflow;
   else workflows.unshift(workflow);
   saveWorkflowList(workflows);
