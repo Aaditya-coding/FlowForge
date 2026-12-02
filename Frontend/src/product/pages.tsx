@@ -494,13 +494,16 @@ export function WorkflowsPage() {
   };
   const duplicate = async (workflow: Workflow) => {
     setMenuOpen("");
-    const copy = await saveWorkflow({
-      ...workflow,
-      id: `wf_${Date.now()}`,
-      name: `${workflow.name} copy`,
-      status: "draft",
-      updatedAt: new Date().toISOString(),
-    });
+    const copy = await saveWorkflow(
+      {
+        ...workflow,
+        id: `wf_${Date.now()}`,
+        name: `${workflow.name} copy`,
+        status: "draft",
+        updatedAt: new Date().toISOString(),
+      },
+      true,
+    );
     resource.setData([copy, ...(resource.data ?? [])]);
     setToast({ text: "Workflow duplicated as a draft." });
   };

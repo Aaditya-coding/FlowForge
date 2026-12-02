@@ -72,15 +72,19 @@ export function TemplatesPage() {
         target: node.id,
         condition: template.steps[index].type === "condition" ? "True" : undefined,
       }));
-      const workflow = await saveWorkflow({
-        id: `wf_${stamp}`,
-        name: template.name,
-        status: "draft",
-        nodes,
-        edges,
-        trigger: template.trigger,
-        updatedAt: new Date().toISOString(),
-      });
+      const workflow = await saveWorkflow(
+        {
+          id: `wf_${stamp}`,
+          name: template.name,
+          description: template.description,
+          status: "draft",
+          nodes,
+          edges,
+          trigger: template.trigger,
+          updatedAt: new Date().toISOString(),
+        },
+        true,
+      );
       navigate(`/app/workflows/${workflow.id}`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not create this draft.");
