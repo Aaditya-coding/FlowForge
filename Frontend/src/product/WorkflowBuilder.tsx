@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type DragEvent,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import {
   addEdge,
   Background,
@@ -9,15 +17,21 @@ import {
   Position,
   ReactFlow,
   ReactFlowProvider,
+  reconnectEdge,
   useEdgesState,
   useNodesState,
   useReactFlow,
+  useViewport,
   type Connection,
   type Edge as FlowEdge,
   type EdgeChangeset,
+  type FinalConnectionState,
+  type HandleType,
   type Node as FlowNode,
   type NodeChangeset,
   type NodeProps,
+  type OnNodeDrag,
+  type OnReconnect,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import {
@@ -36,11 +50,12 @@ import {
   Filter,
   GitBranch,
   Globe2,
+  Grid2X2,
   History,
   Mail,
+  Maximize2,
   Merge,
   MessageSquare,
-  Minus,
   MousePointerClick,
   PanelBottomClose,
   PanelBottomOpen,
@@ -70,6 +85,14 @@ import type {
   NodeType,
   Workflow,
 } from "../api/types";
+import {
+  CANVAS_GRID_SIZE,
+  didEdgeConnectionChange,
+  formatEdgeConditionLabel,
+  isValidGraphConnection,
+  resolveApiEdgeSourceHandle,
+  snapPositionToGrid,
+} from "./workflowCanvasUtils";
 
 type PaletteType =
   | "manual"
@@ -173,6 +196,9 @@ const defaultConfig: Record<PaletteType, Record<string, unknown>> = {
 };
 
 const nodeTypes = { workflowNode: WorkflowNode };
+const VALID_PALETTE_TYPES = new Set<PaletteType>(
+  paletteGroups.flatMap((group) => group.items.map((item) => item.type)),
+);
 
 export function NewWorkflowPage() {
   return <WorkflowBuilder isNew />;
@@ -209,6 +235,15 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
   const [status, setStatus] = useState<Workflow["status"]>(isNew ? "draft" : "draft");
   const [nodes, setNodes, applyNodeChanges] = useNodesState<CanvasNode>([]);
   const [edges, setEdges, applyEdgeChanges] = useEdgesState<CanvasEdge>([]);
+  const nodesRef = useRef<CanvasNode[]>(nodes);
+  const edgesRef = useRef<CanvasEdge[]>(edges);
+  nodesRef.current = nodes;
+  edgesRef.current = edges;
+  const edgeReconnectSuccessful = useRef(true);
+  const reconnectingEdgeId = useRef<string | null>(null);
+  const dragStartPositionsRef = useRef<Map<string, { x: number; y: number }>>(new Map());
+  const [snapToGrid, setSnapToGrid] = useState(true);
+  const [isDragOver, setIsDragOver] = useState(false);
   const [loading, setLoading] = useState(!isNew);
   const [loadError, setLoadError] = useState("");
   const [dirty, setDirty] = useState(false);
@@ -230,8 +265,11 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
   const [aiPrompt, setAiPrompt] = useState(initialAi ? initialPrompt : "");
   const [aiGenerating, setAiGenerating] = useState(false);
   const [proposalIds, setProposalIds] = useState<string[]>([]);
-  const [history, setHistory] = useState<{ nodes: CanvasNode[]; edges: CanvasEdge[] }[]>([]);
-  const [historyIndex, setHistoryIndex] = useState(-1);
+  const historyIndexRef = useRef(isNew ? 0 : -1);
+  const [history, setHistory] = useState<{ nodes: CanvasNode[]; edges: CanvasEdge[] }[]>(() =>
+    isNew ? [{ nodes: [], edges: [] }] : [],
+  );
+  const [historyIndex, setHistoryIndex] = useState(isNew ? 0 : -1);
 
   const selectedNode = nodes.find((node) => node.id === selectedId);
   const blocker = useBlocker(() => dirtyRef.current);
@@ -260,13 +298,23 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
     hasSavedOnServer.current = true;
     getWorkflow(id)
       .then((workflow) => {
+        const nodeLookup = new Map(workflow.nodes.map((node) => [node.id, node]));
+        const loadedNodes = workflow.nodes.map(apiNodeToCanvas);
+        const loadedEdges = workflow.edges.map((edge) =>
+          apiEdgeToCanvas(edge, nodeLookup.get(edge.source)),
+        );
+        nodesRef.current = loadedNodes;
+        edgesRef.current = loadedEdges;
         setName(workflow.name);
         setDescription(workflow.description ?? "");
         setSchedule(workflow.schedule ?? "Trigger controlled");
         setErrorHandling(workflow.errorHandling ?? "Stop and notify");
         setStatus(workflow.status);
-        setNodes(workflow.nodes.map(apiNodeToCanvas));
-        setEdges(workflow.edges.map(apiEdgeToCanvas));
+        setNodes(loadedNodes);
+        setEdges(loadedEdges);
+        setHistory([{ nodes: structuredClone(loadedNodes), edges: structuredClone(loadedEdges) }]);
+        historyIndexRef.current = 0;
+        setHistoryIndex(0);
         setLoading(false);
       })
       .catch((reason) => {
@@ -282,13 +330,22 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
   }, []);
 
   const snapshot = useCallback(
-    (nextNodes = nodes, nextEdges = edges) => {
-      const next = history.slice(0, historyIndex + 1);
-      next.push({ nodes: structuredClone(nextNodes), edges: structuredClone(nextEdges) });
-      setHistory(next.slice(-30));
-      setHistoryIndex(Math.min(next.length - 1, 29));
+    (nextNodes = nodesRef.current, nextEdges = edgesRef.current) => {
+      setHistory((currentHistory) => {
+        const baseIndex = historyIndexRef.current;
+        const sliced = baseIndex >= 0 ? currentHistory.slice(0, baseIndex + 1) : [];
+        sliced.push({
+          nodes: structuredClone(nextNodes),
+          edges: structuredClone(nextEdges),
+        });
+        const bounded = sliced.slice(-30);
+        const nextIndex = bounded.length - 1;
+        historyIndexRef.current = nextIndex;
+        setHistoryIndex(nextIndex);
+        return bounded;
+      });
     },
-    [edges, history, historyIndex, nodes],
+    [],
   );
 
   const persist = useCallback(
@@ -350,25 +407,111 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
     },
     [applyEdgeChanges, markDirty],
   );
+
+  const isValidConnection = useCallback(
+    (connection: Connection | CanvasEdge) =>
+      isValidGraphConnection(
+        connection,
+        edgesRef.current,
+        reconnectingEdgeId.current ?? undefined,
+      ),
+    [],
+  );
+
   const onConnect = useCallback(
     (connection: Connection) => {
-      setEdges((current) =>
-        addEdge(
-          {
-            ...connection,
-            id: `edge_${Date.now()}`,
-            label: connection.sourceHandle
-              ? connection.sourceHandle.charAt(0).toUpperCase() + connection.sourceHandle.slice(1)
-              : undefined,
-            type: "smoothstep",
-            markerEnd: { type: MarkerType.ArrowClosed },
-            style: { stroke: "var(--accent-soft)", strokeWidth: 2 },
-          },
-          current,
-        ),
+      if (!isValidGraphConnection(connection, edgesRef.current)) return;
+      const nextEdges = addEdge(
+        {
+          ...connection,
+          id: `edge_${Date.now()}`,
+          label: formatEdgeConditionLabel(connection.sourceHandle),
+          type: "smoothstep",
+          markerEnd: { type: MarkerType.ArrowClosed },
+          style: { stroke: "var(--accent-soft)", strokeWidth: 2 },
+        },
+        edgesRef.current,
       );
+      edgesRef.current = nextEdges;
+      setEdges(nextEdges);
       markDirty();
-      window.setTimeout(() => snapshot(), 0);
+      snapshot(nodesRef.current, nextEdges);
+    },
+    [markDirty, setEdges, snapshot],
+  );
+
+  const onReconnectStart = useCallback(
+    (_event: ReactMouseEvent, edge: CanvasEdge, _handleType: HandleType) => {
+      edgeReconnectSuccessful.current = false;
+      reconnectingEdgeId.current = edge.id;
+    },
+    [],
+  );
+
+  const onReconnect: OnReconnect<CanvasEdge> = useCallback(
+    (oldEdge, newConnection) => {
+      if (!isValidGraphConnection(newConnection, edgesRef.current, oldEdge.id)) return;
+      edgeReconnectSuccessful.current = true;
+      if (!didEdgeConnectionChange(oldEdge, newConnection)) return;
+
+      const updatedOldEdge: CanvasEdge = {
+        ...oldEdge,
+        label: formatEdgeConditionLabel(newConnection.sourceHandle),
+      };
+      const nextEdges = reconnectEdge(updatedOldEdge, newConnection, edgesRef.current, {
+        shouldReplaceId: false,
+      });
+      edgesRef.current = nextEdges;
+      setEdges(nextEdges);
+      markDirty();
+      snapshot(nodesRef.current, nextEdges);
+    },
+    [markDirty, setEdges, snapshot],
+  );
+
+  const onReconnectEnd = useCallback(
+    (
+      _event: MouseEvent | TouchEvent,
+      edge: CanvasEdge,
+      _handleType: HandleType,
+      _connectionState: FinalConnectionState,
+    ) => {
+      if (!edgeReconnectSuccessful.current) {
+        const nextEdges = edgesRef.current.filter((item) => item.id !== edge.id);
+        edgesRef.current = nextEdges;
+        setEdges(nextEdges);
+        markDirty();
+        snapshot(nodesRef.current, nextEdges);
+      }
+      edgeReconnectSuccessful.current = true;
+      reconnectingEdgeId.current = null;
+    },
+    [markDirty, setEdges, snapshot],
+  );
+
+  const onNodeDragStart: OnNodeDrag<CanvasNode> = useCallback((_event, _node, draggedNodes) => {
+    dragStartPositionsRef.current = new Map(
+      draggedNodes.map((item) => [item.id, { ...item.position }]),
+    );
+  }, []);
+
+  const onNodeDragStop: OnNodeDrag<CanvasNode> = useCallback(
+    (_event, draggedNode, draggedNodes) => {
+      const movedList = draggedNodes.length ? draggedNodes : [draggedNode];
+      const changed = movedList.some((item) => {
+        const initial = dragStartPositionsRef.current.get(item.id);
+        return !initial || initial.x !== item.position.x || initial.y !== item.position.y;
+      });
+      if (!changed) return;
+
+      const movedMap = new Map(movedList.map((item) => [item.id, item.position]));
+      const nextNodes = nodesRef.current.map((item) => {
+        const position = movedMap.get(item.id);
+        return position ? { ...item, position } : item;
+      });
+      nodesRef.current = nextNodes;
+      markDirty();
+      snapshot(nextNodes, edgesRef.current);
     },
     [markDirty, snapshot],
   );
@@ -377,11 +520,17 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
     (type: PaletteType, position?: { x: number; y: number }) => {
       const item = paletteGroups
         .flatMap((group) => group.items)
-        .find((entry) => entry.type === type)!;
+        .find((entry) => entry.type === type);
+      if (!item) return;
+
+      const basePosition = position ?? {
+        x: 180 + nodesRef.current.length * 40,
+        y: 120 + nodesRef.current.length * 20,
+      };
       const next: CanvasNode = {
         id: `node_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         type: "workflowNode",
-        position: position ?? { x: 180 + nodes.length * 36, y: 130 + nodes.length * 28 },
+        position: snapPositionToGrid(basePosition, snapToGrid),
         data: {
           label: item.label,
           paletteType: item.type,
@@ -389,19 +538,28 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
           config: structuredClone(defaultConfig[item.type]),
         },
       };
-      setNodes((current) => [...current, next]);
+      const nextNodes = [...nodesRef.current, next];
+      nodesRef.current = nextNodes;
+      setNodes(nextNodes);
       setSelectedId(next.id);
       markDirty();
-      snapshot([...nodes, next], edges);
+      snapshot(nextNodes, edgesRef.current);
     },
-    [edges, markDirty, nodes, snapshot],
+    [markDirty, setNodes, snapToGrid, snapshot],
   );
 
   const onDrop = (event: DragEvent) => {
     event.preventDefault();
-    const type = event.dataTransfer.getData("application/flowforge-node") as PaletteType;
-    if (!type) return;
-    addPaletteNode(type, flow.screenToFlowPosition({ x: event.clientX, y: event.clientY }));
+    setIsDragOver(false);
+    const rawType =
+      event.dataTransfer.getData("application/flowforge-node") ||
+      event.dataTransfer.getData("text/plain");
+    if (!VALID_PALETTE_TYPES.has(rawType as PaletteType)) return;
+    const dropPosition = flow.screenToFlowPosition(
+      { x: event.clientX, y: event.clientY },
+      { snapToGrid, snapGrid: [CANVAS_GRID_SIZE, CANVAS_GRID_SIZE] },
+    );
+    addPaletteNode(rawType as PaletteType, dropPosition);
   };
 
   const validate = useCallback(() => {
@@ -533,22 +691,37 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
     if (!selectedNode) return;
     updateSelected({ config: { ...selectedNode.data.config, [key]: value } });
   };
-  const undo = () => {
-    if (historyIndex <= 0) return;
-    const previous = history[historyIndex - 1];
-    setNodes(structuredClone(previous.nodes));
-    setEdges(structuredClone(previous.edges));
-    setHistoryIndex((value) => value - 1);
+  const undo = useCallback(() => {
+    if (historyIndexRef.current <= 0) return;
+    const targetIndex = historyIndexRef.current - 1;
+    const previous = history[targetIndex];
+    if (!previous) return;
+    const nextNodes = structuredClone(previous.nodes);
+    const nextEdges = structuredClone(previous.edges);
+    nodesRef.current = nextNodes;
+    edgesRef.current = nextEdges;
+    setNodes(nextNodes);
+    setEdges(nextEdges);
+    historyIndexRef.current = targetIndex;
+    setHistoryIndex(targetIndex);
     markDirty();
-  };
-  const redo = () => {
-    if (historyIndex >= history.length - 1) return;
-    const next = history[historyIndex + 1];
-    setNodes(structuredClone(next.nodes));
-    setEdges(structuredClone(next.edges));
-    setHistoryIndex((value) => value + 1);
+  }, [history, markDirty, setEdges, setNodes]);
+
+  const redo = useCallback(() => {
+    if (historyIndexRef.current >= history.length - 1) return;
+    const targetIndex = historyIndexRef.current + 1;
+    const next = history[targetIndex];
+    if (!next) return;
+    const nextNodes = structuredClone(next.nodes);
+    const nextEdges = structuredClone(next.edges);
+    nodesRef.current = nextNodes;
+    edgesRef.current = nextEdges;
+    setNodes(nextNodes);
+    setEdges(nextEdges);
+    historyIndexRef.current = targetIndex;
+    setHistoryIndex(targetIndex);
     markDirty();
-  };
+  }, [history, markDirty, setEdges, setNodes]);
 
   useEffect(() => {
     const keyboard = (event: KeyboardEvent) => {
@@ -568,20 +741,26 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
         const pasted = clipboard.current.map((node) => ({
           ...node,
           id: `node_${Date.now()}_${Math.random()}`,
-          position: { x: node.position.x + 35, y: node.position.y + 35 },
+          position: snapPositionToGrid(
+            { x: node.position.x + 40, y: node.position.y + 40 },
+            snapToGrid,
+          ),
           selected: true,
         }));
-        setNodes((current) => [
-          ...current.map((node) => ({ ...node, selected: false })),
+        const nextNodes = [
+          ...nodesRef.current.map((node) => ({ ...node, selected: false })),
           ...pasted,
-        ]);
+        ];
+        nodesRef.current = nextNodes;
+        setNodes(nextNodes);
         markDirty();
+        snapshot(nextNodes, edgesRef.current);
       }
       if (event.key === "?") setShortcutsOpen(true);
     };
     window.addEventListener("keydown", keyboard);
     return () => window.removeEventListener("keydown", keyboard);
-  }, [markDirty, nodes, persist, redo, undo]);
+  }, [markDirty, nodes, persist, redo, setNodes, snapToGrid, snapshot, undo]);
 
   const generateAiGraph = () => {
     if (!aiPrompt.trim()) return;
@@ -606,7 +785,7 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
     setAiOpen(false);
     setAiPrompt("");
     markDirty();
-    snapshot();
+    snapshot(nodesRef.current, edgesRef.current);
     setToast({ text: "Validated ✓ AI workflow added." });
   };
   const discardProposal = () => {
@@ -676,13 +855,11 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
           </button>
         </div>
         <div className="builder-tool-group">
-          <button onClick={() => flow.zoomOut()} aria-label="Zoom out">
+          <button type="button" onClick={() => flow.zoomOut()} aria-label="Zoom out" title="Zoom out">
             <ZoomOut />
           </button>
-          <button onClick={() => flow.fitView({ padding: 0.2 })} className="builder-zoom-value">
-            Fit
-          </button>
-          <button onClick={() => flow.zoomIn()} aria-label="Zoom in">
+          <ZoomReadout onFit={() => flow.fitView({ padding: 0.2 })} />
+          <button type="button" onClick={() => flow.zoomIn()} aria-label="Zoom in" title="Zoom in">
             <ZoomIn />
           </button>
         </div>
@@ -763,11 +940,14 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
                       </header>
                       {items.map((item) => (
                         <button
+                          type="button"
                           draggable
                           onDragStart={(event) => {
                             event.dataTransfer.setData("application/flowforge-node", item.type);
+                            event.dataTransfer.setData("text/plain", item.type);
                             event.dataTransfer.effectAllowed = "move";
                           }}
+                          onDragEnd={() => setIsDragOver(false)}
                           onClick={() => addPaletteNode(item.type)}
                           key={item.type}
                         >
@@ -783,7 +963,15 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
             </>
           )}
         </aside>
-        <main className="builder-canvas" ref={canvasRef}>
+        <main
+          className={`builder-canvas ${isDragOver ? "drag-over" : ""}`}
+          ref={canvasRef}
+          onDragLeave={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget as globalThis.Node | null)) {
+              setIsDragOver(false);
+            }
+          }}
+        >
           <ReactFlow<CanvasNode, CanvasEdge>
             nodes={nodes}
             edges={edges.map((edge) => ({ ...edge, animated: running }))}
@@ -791,17 +979,32 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            onReconnect={onReconnect}
+            onReconnectStart={onReconnectStart}
+            onReconnectEnd={onReconnectEnd}
+            isValidConnection={isValidConnection}
+            onNodeDragStart={onNodeDragStart}
+            onNodeDragStop={onNodeDragStop}
             onNodeClick={(_, node) => setSelectedId(node.id)}
             onPaneClick={() => setSelectedId("")}
             onDrop={onDrop}
             onDragOver={(event) => {
               event.preventDefault();
               event.dataTransfer.dropEffect = "move";
+              if (!isDragOver) setIsDragOver(true);
             }}
-            onNodeDragStop={() => snapshot()}
+            nodesDraggable
+            nodesConnectable
+            edgesReconnectable
+            reconnectRadius={24}
             fitView
-            snapToGrid
-            snapGrid={[20, 20]}
+            snapToGrid={snapToGrid}
+            snapGrid={[CANVAS_GRID_SIZE, CANVAS_GRID_SIZE]}
+            panOnDrag
+            zoomOnScroll
+            zoomOnPinch
+            autoPanOnNodeDrag
+            autoPanOnConnect
             minZoom={0.3}
             maxZoom={1.8}
             multiSelectionKeyCode={["Meta", "Control"]}
@@ -815,8 +1018,8 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
           >
             <Background
               color="var(--grid-dot)"
-              gap={20}
-              size={1}
+              gap={CANVAS_GRID_SIZE}
+              size={snapToGrid ? 1.15 : 0.75}
               variant={BackgroundVariant.Dots}
             />
             <MiniMap
@@ -838,7 +1041,7 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
                 <MousePointerClick />
               </span>
               <h2 className="display">Add a trigger to begin</h2>
-              <p>Choose Manual, Webhook, or Schedule from the node palette.</p>
+              <p>Drag or choose Manual, Webhook, or Schedule from the node palette.</p>
               <Link to="/app/templates">
                 Start from a template <ArrowLeft />
               </Link>
@@ -852,14 +1055,38 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
             />
           )}
           <div className="builder-canvas-controls">
-            <button onClick={() => flow.zoomIn()}>
+            <button
+              type="button"
+              onClick={() => flow.zoomIn()}
+              aria-label="Zoom in"
+              title="Zoom in"
+            >
               <ZoomIn />
             </button>
-            <button onClick={() => flow.zoomOut()}>
+            <button
+              type="button"
+              onClick={() => flow.zoomOut()}
+              aria-label="Zoom out"
+              title="Zoom out"
+            >
               <ZoomOut />
             </button>
-            <button onClick={() => flow.fitView({ padding: 0.2 })}>
-              <Minus />
+            <button
+              type="button"
+              onClick={() => flow.fitView({ padding: 0.2 })}
+              aria-label="Fit view"
+              title="Fit view"
+            >
+              <Maximize2 />
+            </button>
+            <button
+              type="button"
+              aria-pressed={snapToGrid}
+              onClick={() => setSnapToGrid((current) => !current)}
+              aria-label={snapToGrid ? "Disable snap to grid" : "Enable snap to grid"}
+              title={snapToGrid ? "Snap to grid: On (20px)" : "Snap to grid: Off"}
+            >
+              <Grid2X2 />
             </button>
           </div>
           <button className="builder-ai-fab" onClick={() => setAiOpen(true)}>
@@ -1515,13 +1742,31 @@ function AiAssistant({
   );
 }
 
+function ZoomReadout({ onFit }: { onFit: () => void }) {
+  const { zoom } = useViewport();
+  const zoomPercent = Math.round(zoom * 100);
+  return (
+    <button
+      type="button"
+      onClick={onFit}
+      className="builder-zoom-value"
+      aria-label={`Zoom ${zoomPercent}%, fit view`}
+      title="Fit workflow to canvas"
+    >
+      {zoomPercent}%
+    </button>
+  );
+}
+
 function ShortcutsDialog({ close }: { close: () => void }) {
   const shortcuts = [
     ["Save", "⌘ / Ctrl + S"],
     ["Undo", "⌘ / Ctrl + Z"],
     ["Redo", "⌘ / Ctrl + Shift + Z"],
     ["Copy / paste", "⌘ / Ctrl + C / V"],
-    ["Pan canvas", "Space + drag"],
+    ["Reconnect edge", "Drag edge endpoint"],
+    ["Pan canvas", "Drag empty canvas / Space + drag"],
+    ["Zoom canvas", "Scroll / Pinch"],
     ["Delete selection", "Delete / Backspace"],
   ];
   return (
@@ -1570,12 +1815,15 @@ function canvasNodeToApi(node: CanvasNode): ApiNode {
   };
 }
 
-function apiEdgeToCanvas(edge: ApiEdge): CanvasEdge {
+function apiEdgeToCanvas(edge: ApiEdge, sourceNode?: ApiNode): CanvasEdge {
+  const sourceHandle = resolveApiEdgeSourceHandle(edge, sourceNode);
   return {
     id: edge.id,
     source: edge.source,
     target: edge.target,
-    label: edge.condition,
+    ...(sourceHandle ? { sourceHandle } : {}),
+    ...(edge.targetHandle ? { targetHandle: edge.targetHandle } : {}),
+    label: edge.condition ?? formatEdgeConditionLabel(sourceHandle),
     type: "smoothstep",
     markerEnd: { type: MarkerType.ArrowClosed },
     style: { stroke: "var(--accent-soft)", strokeWidth: 2 },
@@ -1587,6 +1835,8 @@ function canvasEdgeToApi(edge: CanvasEdge): ApiEdge {
     id: edge.id,
     source: edge.source,
     target: edge.target,
+    ...(edge.sourceHandle ? { sourceHandle: edge.sourceHandle } : {}),
+    ...(edge.targetHandle ? { targetHandle: edge.targetHandle } : {}),
     condition: typeof edge.label === "string" ? edge.label : undefined,
   };
 }
@@ -1600,7 +1850,12 @@ function inferPaletteType(node: ApiNode): PaletteType {
         ? "schedule"
         : "manual";
   if (node.type === "api") return "api";
-  if (node.type === "condition") return "condition";
+  if (node.type === "condition")
+    return text.includes("merge") || "strategy" in (node.config ?? {})
+      ? "merge"
+      : text.includes("filter")
+        ? "filter"
+        : "condition";
   if (node.type === "agent")
     return text.includes("summar") ? "summarize" : text.includes("classif") ? "classify" : "agent";
   if (text.includes("email")) return "email";
@@ -1651,7 +1906,7 @@ function aiProposal(prompt: string): { nodes: CanvasNode[]; edges: CanvasEdge[] 
   const nodes = specs.map((spec, index): CanvasNode => ({
     id: `ai_${stamp}_${index}`,
     type: "workflowNode",
-    position: { x: 110 + index * 235, y: index === 3 ? 90 : 190 },
+    position: { x: 100 + index * 240, y: index === 3 ? 100 : 180 },
     data: {
       label: spec.label,
       paletteType: spec.type,
@@ -1664,7 +1919,7 @@ function aiProposal(prompt: string): { nodes: CanvasNode[]; edges: CanvasEdge[] 
     id: `ai_edge_${stamp}_${index}`,
     source: nodes[index].id,
     target: node.id,
-    label: index === 2 ? "True" : undefined,
+    ...(index === 2 ? { sourceHandle: "true", label: "True" } : {}),
     type: "smoothstep",
     markerEnd: { type: MarkerType.ArrowClosed },
     style: { stroke: "var(--accent-soft)", strokeWidth: 2 },

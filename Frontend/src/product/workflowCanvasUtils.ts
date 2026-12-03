@@ -1,0 +1,113 @@
+import type { Edge as ApiEdge, Node as ApiNode, Position } from "../api/types";
+
+export const CANVAS_GRID_SIZE = 20;
+
+export interface ConnectionLike {
+  source: string | null;
+  target: string | null;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+}
+
+export interface EdgeEndpointLike {
+  id?: string;
+  source: string;
+  target: string;
+  sourceHandle?: string | null;
+  targetHandle?: string | null;
+}
+
+function normalizeCoord(value: number): number {
+  return Object.is(value, -0) ? 0 : value;
+}
+
+/**
+ * Snaps a canvas position to the active grid spacing when snap-to-grid is enabled.
+ */
+export function snapPositionToGrid(
+  position: Position,
+  snapToGrid = true,
+  gridSize = CANVAS_GRID_SIZE,
+): Position {
+  const step = gridSize > 0 ? gridSize : 1;
+  if (!snapToGrid) {
+    return {
+      x: normalizeCoord(Math.round(position.x)),
+      y: normalizeCoord(Math.round(position.y)),
+    };
+  }
+
+  return {
+    x: normalizeCoord(Math.round(position.x / step) * step),
+    y: normalizeCoord(Math.round(position.y / step) * step),
+  };
+}
+
+/**
+ * Formats a handle ID (e.g. "true" / "false") into an edge label for Condition branches.
+ */
+export function formatEdgeConditionLabel(sourceHandle?: string | null): string | undefined {
+  if (!sourceHandle) return undefined;
+  return sourceHandle.charAt(0).toUpperCase() + sourceHandle.slice(1);
+}
+
+/**
+ * Resolves the sourceHandle when hydrating saved API edges onto the React Flow canvas.
+ * Falls back to inferring "true"/"false" for legacy Condition node edges that only saved condition text.
+ */
+export function resolveApiEdgeSourceHandle(
+  edge: ApiEdge,
+  sourceNode?: Pick<ApiNode, "type" | "label" | "config">,
+): string | undefined {
+  if (edge.sourceHandle) return edge.sourceHandle;
+  if (!edge.condition || sourceNode?.type !== "condition") return undefined;
+
+  const descriptor = `${sourceNode.label} ${JSON.stringify(sourceNode.config ?? {})}`.toLowerCase();
+  if (descriptor.includes("filter") || descriptor.includes("merge")) return undefined;
+
+  const normalized = edge.condition.trim().toLowerCase();
+  if (normalized === "true" || normalized === "yes") return "true";
+  if (normalized === "false" || normalized === "no") return "false";
+  return undefined;
+}
+
+/**
+ * Validates candidate edge connections and reconnections before mutating canvas state.
+ * Rejects incomplete endpoints, self-loops, and duplicate identical handle-to-handle edges.
+ */
+export function isValidGraphConnection(
+  connection: ConnectionLike,
+  existingEdges: readonly EdgeEndpointLike[],
+  ignoreEdgeId?: string,
+): boolean {
+  if (!connection.source || !connection.target) return false;
+  if (connection.source === connection.target) return false;
+
+  const nextSourceHandle = connection.sourceHandle ?? null;
+  const nextTargetHandle = connection.targetHandle ?? null;
+
+  return !existingEdges.some((edge) => {
+    if (ignoreEdgeId && edge.id === ignoreEdgeId) return false;
+    return (
+      edge.source === connection.source &&
+      edge.target === connection.target &&
+      (edge.sourceHandle ?? null) === nextSourceHandle &&
+      (edge.targetHandle ?? null) === nextTargetHandle
+    );
+  });
+}
+
+/**
+ * Checks whether a reconnected edge actually changed source, target, or handle attachments.
+ */
+export function didEdgeConnectionChange(
+  oldEdge: EdgeEndpointLike,
+  newConnection: ConnectionLike,
+): boolean {
+  return (
+    oldEdge.source !== newConnection.source ||
+    oldEdge.target !== newConnection.target ||
+    (oldEdge.sourceHandle ?? null) !== (newConnection.sourceHandle ?? null) ||
+    (oldEdge.targetHandle ?? null) !== (newConnection.targetHandle ?? null)
+  );
+}
