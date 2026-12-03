@@ -392,7 +392,7 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
   );
 
   const persist = useCallback(
-    async (showToast = true) => {
+    async (showToast = true, navigateOnNew = true) => {
       setSaving(true);
       try {
         const wasNew = !hasSavedOnServer.current;
@@ -418,7 +418,7 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
         setDirty(false);
         setSavedLabel("Saved");
         if (showToast) setToast({ text: "Workflow saved." });
-        if (wasNew) navigate(`/app/workflows/${workflow.id}`, { replace: true });
+        if (wasNew && navigateOnNew) navigate(`/app/workflows/${workflow.id}`, { replace: true });
         return workflow;
       } catch (reason) {
         setToast({ text: reason instanceof Error ? reason.message : "Save failed." });
@@ -727,11 +727,74 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
     [setNodes],
   );
 
+  const pollExecutionUntilSettled = useCallback(
+    async (executionId: string, initialExecution?: Awaited<ReturnType<typeof getExecution>>) => {
+      const myToken = ++pollRunToken.current;
+      setRunning(true);
+      setRunLogOpen(true);
+      setValidationOpen(false);
+
+      try {
+        let latest = initialExecution ?? (await getExecution(executionId));
+        if (pollRunToken.current !== myToken) return;
+
+        setRunOutcome(latest.status);
+        setRunDurationMs(latest.durationMs ?? 0);
+        applyExecutionSnapshot(latest.steps ?? []);
+
+        for (let attempt = 0; attempt < 150 && latest.status === "running"; attempt += 1) {
+          await wait(350);
+          if (pollRunToken.current !== myToken) return;
+          latest = await getExecution(executionId);
+          setRunOutcome(latest.status);
+          setRunDurationMs(latest.durationMs ?? 0);
+          applyExecutionSnapshot(latest.steps ?? []);
+        }
+
+        if (pollRunToken.current !== myToken) return;
+        setRunOutcome(latest.status);
+        setRunDurationMs(latest.durationMs ?? 0);
+        if (latest.status === "success") {
+          setToast({ text: "Workflow execution completed.", runId: latest.id });
+        } else if (latest.status === "failed") {
+          setToast({
+            text: latest.error
+              ? `Execution failed: ${latest.error}`
+              : "Workflow execution failed.",
+            runId: latest.id,
+          });
+        } else {
+          setToast({ text: "Execution still running in background.", runId: latest.id });
+        }
+      } catch (reason) {
+        if (pollRunToken.current !== myToken) return;
+        setRunOutcome("failed");
+        setToast({
+          text: reason instanceof Error ? reason.message : "Failed to track execution status.",
+        });
+      } finally {
+        if (pollRunToken.current === myToken) {
+          setRunning(false);
+        }
+      }
+    },
+    [applyExecutionSnapshot],
+  );
+
+  const resumedRunId = useRef("");
+  const runParam = searchParams.get("run") ?? "";
+  useEffect(() => {
+    if (isNew || loading || !runParam || resumedRunId.current === runParam) return;
+    resumedRunId.current = runParam;
+    void pollExecutionUntilSettled(runParam);
+  }, [isNew, loading, pollExecutionUntilSettled, runParam]);
+
   const run = async (overrideTriggerType?: string) => {
     const currentIssues = validate();
     if (currentIssues.length) return;
 
     const myToken = ++pollRunToken.current;
+    const wasNew = !hasSavedOnServer.current;
     setRunning(true);
     setRunOutcome("running");
     setRunDurationMs(0);
@@ -742,8 +805,8 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
     );
 
     try {
-      if (dirtyRef.current || !hasSavedOnServer.current) {
-        const saved = await persist(false);
+      if (dirtyRef.current || wasNew) {
+        const saved = await persist(false, false);
         if (!saved || pollRunToken.current !== myToken) {
           setRunOutcome("failed");
           setRunning(false);
@@ -776,43 +839,20 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
       });
 
       if (pollRunToken.current !== myToken) return;
-      setRunOutcome(started.status);
-      applyExecutionSnapshot(started.steps ?? []);
 
-      let latest = started;
-      for (let attempt = 0; attempt < 150 && latest.status === "running"; attempt += 1) {
-        await wait(350);
-        if (pollRunToken.current !== myToken) return;
-        latest = await getExecution(started.id);
-        setRunOutcome(latest.status);
-        setRunDurationMs(latest.durationMs ?? 0);
-        applyExecutionSnapshot(latest.steps ?? []);
+      if (wasNew) {
+        navigate(`/app/workflows/${workflowId.current}?run=${started.id}`, { replace: true });
+        return;
       }
 
-      if (pollRunToken.current !== myToken) return;
-
-      setRunOutcome(latest.status);
-      setRunDurationMs(latest.durationMs ?? 0);
-      if (latest.status === "success") {
-        setToast({ text: "Workflow execution completed.", runId: latest.id });
-      } else if (latest.status === "failed") {
-        setToast({
-          text: latest.error ? `Execution failed: ${latest.error}` : "Workflow execution failed.",
-          runId: latest.id,
-        });
-      } else {
-        setToast({ text: "Execution still running in background.", runId: latest.id });
-      }
+      await pollExecutionUntilSettled(started.id, started);
     } catch (reason) {
       if (pollRunToken.current !== myToken) return;
       setRunOutcome("failed");
       setToast({
         text: reason instanceof Error ? reason.message : "Failed to start workflow execution.",
       });
-    } finally {
-      if (pollRunToken.current === myToken) {
-        setRunning(false);
-      }
+      setRunning(false);
     }
   };
 

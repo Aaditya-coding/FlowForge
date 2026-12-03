@@ -2704,7 +2704,7 @@
   background-size: 17px 17px;
 }
 
-.execution-mini-canvas svg {
+.execution-mini-canvas > div > svg {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -2715,6 +2715,12 @@
   fill: none;
   stroke: var(--accent-soft);
   stroke-width: 2;
+}
+
+.execution-mini-canvas > header a svg {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
 }
 
 .execution-mini-node {
@@ -2777,7 +2783,8 @@
   border-color: var(--running);
 }
 
-.execution-mini-node.skipped {
+.execution-mini-node.skipped,
+.execution-mini-node.status-skipped {
   opacity: 0.38;
   filter: grayscale(0.65);
 }
