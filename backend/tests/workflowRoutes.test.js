@@ -251,4 +251,114 @@ test('Workflow CRUD routes enforce auth, validation, and per-user ownership', as
     const afterDelete = await request(baseUrl, `/workflows/${createdId}`, { token: user1Token });
     assert.equal(afterDelete.status, 404);
   });
+
+  await t.test('validates node (x, y) positions and edge handle metadata', async () => {
+    const missingPosition = await request(baseUrl, '/workflows', {
+      method: 'POST',
+      token: user1Token,
+      body: {
+        name: 'Layoutless Graph',
+        nodes: [{ id: 'n1', type: 'trigger', label: 'Manual' }],
+        edges: [],
+      },
+    });
+    assert.equal(missingPosition.status, 400);
+
+    const nonNumericPosition = await request(baseUrl, '/workflows', {
+      method: 'POST',
+      token: user1Token,
+      body: {
+        name: 'Bad Coords Graph',
+        nodes: [{ id: 'n1', type: 'trigger', label: 'Manual', position: { x: '100', y: 40 } }],
+        edges: [],
+      },
+    });
+    assert.equal(nonNumericPosition.status, 400);
+
+    const badEdgeHandle = await request(baseUrl, '/workflows', {
+      method: 'POST',
+      token: user1Token,
+      body: {
+        name: 'Bad Edge Handle',
+        nodes: [
+          { id: 'n1', type: 'trigger', label: 'Manual', position: { x: 20, y: 40 } },
+          { id: 'n2', type: 'action', label: 'Slack', position: { x: 260, y: 40 } },
+        ],
+        edges: [{ id: 'e1', source: 'n1', target: 'n2', sourceHandle: 123 }],
+      },
+    });
+    assert.equal(badEdgeHandle.status, 400);
+  });
+
+  await t.test('persists updated node (x, y) positions and reconnected edge handles across sessions', async () => {
+    const createRes = await request(baseUrl, '/workflows', {
+      method: 'POST',
+      token: user1Token,
+      body: {
+        name: 'B3 Canvas Layout Workflow',
+        status: 'draft',
+        trigger: 'Webhook',
+        nodes: [
+          { id: 'n1', type: 'trigger', label: 'Webhook', position: { x: 80, y: 180 }, config: {} },
+          { id: 'n2', type: 'condition', label: 'Urgent?', position: { x: 320, y: 180 }, config: {} },
+          { id: 'n3', type: 'action', label: 'Slack Alert', position: { x: 560, y: 120 }, config: {} },
+        ],
+        edges: [
+          { id: 'e1', source: 'n1', target: 'n2' },
+          { id: 'e2', source: 'n2', target: 'n3', sourceHandle: 'true', condition: 'True' },
+        ],
+      },
+    });
+    assert.equal(createRes.status, 201);
+    const workflowId = createRes.data.id;
+
+    // Simulate dragging nodes to new snapped/panned coordinates and reconnecting edge to false handle + new node
+    const updateRes = await request(baseUrl, `/workflows/${workflowId}`, {
+      method: 'PUT',
+      token: user1Token,
+      body: {
+        nodes: [
+          { id: 'n1', type: 'trigger', label: 'Webhook', position: { x: -40, y: 160 }, config: {} },
+          { id: 'n2', type: 'condition', label: 'Urgent?', position: { x: 220, y: 200 }, config: {} },
+          { id: 'n3', type: 'action', label: 'Slack Alert', position: { x: 500, y: 260 }, config: {} },
+        ],
+        edges: [
+          { id: 'e1', source: 'n1', target: 'n2' },
+          {
+            id: 'e2',
+            source: 'n2',
+            target: 'n3',
+            sourceHandle: 'false',
+            targetHandle: 'input',
+            condition: 'False',
+          },
+        ],
+      },
+    });
+    assert.equal(updateRes.status, 200);
+
+    // Simulate reload in a fresh session via GET /workflows/:id and GET /workflows
+    const fetched = await request(baseUrl, `/workflows/${workflowId}`, { token: user1Token });
+    assert.equal(fetched.status, 200);
+    assert.deepEqual(
+      fetched.data.nodes.map((node) => ({ id: node.id, position: node.position })),
+      [
+        { id: 'n1', position: { x: -40, y: 160 } },
+        { id: 'n2', position: { x: 220, y: 200 } },
+        { id: 'n3', position: { x: 500, y: 260 } },
+      ]
+    );
+    assert.deepEqual(fetched.data.edges[1], {
+      id: 'e2',
+      source: 'n2',
+      target: 'n3',
+      sourceHandle: 'false',
+      targetHandle: 'input',
+      condition: 'False',
+    });
+
+    const listed = await request(baseUrl, '/workflows', { token: user1Token });
+    assert.equal(listed.status, 200);
+    assert.deepEqual(listed.data[0].nodes[0].position, { x: -40, y: 160 });
+  });
 });
