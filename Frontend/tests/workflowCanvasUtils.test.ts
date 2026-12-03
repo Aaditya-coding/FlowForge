@@ -130,3 +130,38 @@ test("didEdgeConnectionChange detects node and handle updates accurately", () =>
     true,
   );
 });
+
+import {
+  buildJsonataExpression,
+  getUpstreamVariableOptions,
+} from "../src/product/workflowCanvasUtils.ts";
+
+test("buildJsonataExpression generates valid JSONata strings for condition rules", () => {
+  assert.equal(buildJsonataExpression("payload.status", "equals", "ready"), "payload.status = 'ready'");
+  assert.equal(buildJsonataExpression("payload.amount", "greater_than", "100"), "payload.amount > 100");
+  assert.equal(
+    buildJsonataExpression("payload.email", "contains", "@acme.io"),
+    "$contains($string(payload.email), '@acme.io')",
+  );
+  assert.equal(buildJsonataExpression("steps.n1.data", "exists", ""), "$exists(steps.n1.data)");
+});
+
+test("getUpstreamVariableOptions suggests variables from upstream nodes", () => {
+  const nodes = [
+    { id: "t1", type: "trigger" as const, label: "Webhook" },
+    { id: "a1", type: "api" as const, label: "Fetch Order" },
+    { id: "c1", type: "condition" as const, label: "High value?" },
+    { id: "s1", type: "action" as const, label: "Slack Alert" },
+  ];
+  const edges = [
+    { source: "t1", target: "a1" },
+    { source: "a1", target: "c1" },
+    { source: "c1", target: "s1" },
+  ];
+
+  const options = getUpstreamVariableOptions("c1", nodes, edges);
+  assert.ok(options.some((o) => o.path === "payload.amount"));
+  assert.ok(options.some((o) => o.path === "steps.a1.status"));
+  assert.ok(options.some((o) => o.path === "steps.a1.data"));
+  assert.ok(!options.some((o) => o.path.includes("s1")));
+});

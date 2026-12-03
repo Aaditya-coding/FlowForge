@@ -77,21 +77,29 @@ import {
   ZoomOut,
 } from "lucide-react";
 import { Link, useBlocker, useNavigate, useParams, useSearchParams } from "react-router";
+import { BASE_URL } from "../api/client";
+import { getExecution } from "../api/executions";
+import { getRegistry } from "../api/registry";
 import { getWorkflow, runWorkflow, saveWorkflow } from "../api/workflows";
 import type {
   Edge as ApiEdge,
   ExecutionStatus,
   Node as ApiNode,
   NodeType,
+  RegistryEntry,
   Workflow,
 } from "../api/types";
 import {
+  buildJsonataExpression,
   CANVAS_GRID_SIZE,
+  CONDITION_OPERATORS,
   didEdgeConnectionChange,
   formatEdgeConditionLabel,
+  getUpstreamVariableOptions,
   isValidGraphConnection,
   resolveApiEdgeSourceHandle,
   snapPositionToGrid,
+  type ConditionOperatorOption,
 } from "./workflowCanvasUtils";
 
 type PaletteType =
@@ -131,6 +139,7 @@ type RunEntry = {
   retry: string;
   input: unknown;
   output: unknown;
+  error?: string;
   failed?: boolean;
 };
 
@@ -179,16 +188,26 @@ const paletteGroups: {
 ];
 
 const defaultConfig: Record<PaletteType, Record<string, unknown>> = {
-  manual: {},
-  webhook: { path: "/incoming" },
+  manual: { payload: "{}" },
+  webhook: { path: "/incoming", method: "POST", secret: "" },
   schedule: { interval: "Every weekday", cron: "0 9 * * 1-5" },
   api: { method: "GET", url: "", headers: "{}", body: "{}" },
-  email: { to: "", subject: "" },
-  slack: { channel: "#automation" },
-  database: { destination: "Workflow records" },
-  delay: { duration: "5 minutes" },
-  condition: { expression: "payload.status === 'ready'" },
-  filter: { expression: "payload.active === true" },
+  email: { to: "", subject: "", body: "" },
+  slack: { channel: "#automation", message: "", webhookUrl: "" },
+  database: { destination: "Workflow records", operation: "insert" },
+  delay: { duration: "200ms" },
+  condition: {
+    field: "payload.status",
+    operator: "equals",
+    value: "ready",
+    expression: "payload.status = 'ready'",
+  },
+  filter: {
+    field: "payload.active",
+    operator: "equals",
+    value: "true",
+    expression: "payload.active = true",
+  },
   merge: { strategy: "Wait for all paths" },
   agent: { prompt: "", model: "Configured at runtime" },
   summarize: { prompt: "Summarize the input in three bullets." },
@@ -256,7 +275,11 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
   const [inspectorTab, setInspectorTab] = useState<"settings" | "retry" | "output">("settings");
   const [runLogOpen, setRunLogOpen] = useState(false);
   const [runLog, setRunLog] = useState<RunEntry[]>([]);
+  const [runOutcome, setRunOutcome] = useState<ExecutionStatus | null>(null);
+  const [runDurationMs, setRunDurationMs] = useState<number>(0);
   const [running, setRunning] = useState(false);
+  const [registryEntries, setRegistryEntries] = useState<Record<string, RegistryEntry>>({});
+  const pollRunToken = useRef(0);
   const [issues, setIssues] = useState<ValidationIssue[]>([]);
   const [validationOpen, setValidationOpen] = useState(false);
   const [toast, setToast] = useState<{ text: string; runId?: string } | null>(null);
@@ -291,6 +314,26 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
   }, [dirty]);
+
+  useEffect(() => {
+    let active = true;
+    void getRegistry()
+      .then((snapshotData) => {
+        if (!active) return;
+        const map: Record<string, RegistryEntry> = {};
+        for (const item of [...snapshotData.triggers, ...snapshotData.actions]) {
+          map[item.type] = item;
+        }
+        setRegistryEntries(map);
+      })
+      .catch(() => {
+        /* Palette keeps built-in schema defaults if registry endpoint is unavailable. */
+      });
+    return () => {
+      active = false;
+      pollRunToken.current += 1;
+    };
+  }, []);
 
   useEffect(() => {
     if (isNew) return;
@@ -376,8 +419,10 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
         setSavedLabel("Saved");
         if (showToast) setToast({ text: "Workflow saved." });
         if (wasNew) navigate(`/app/workflows/${workflow.id}`, { replace: true });
+        return workflow;
       } catch (reason) {
         setToast({ text: reason instanceof Error ? reason.message : "Save failed." });
+        return null;
       } finally {
         setSaving(false);
       }
@@ -575,13 +620,28 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
           nodeId: node.id,
           message: `${node.data.label} is missing a required URL.`,
         });
+      if (node.data.paletteType === "email") {
+        const to = String(node.data.config.to ?? "").trim();
+        const subject = String(node.data.config.subject ?? "").trim();
+        if (!to || !subject) {
+          nextIssues.push({
+            nodeId: node.id,
+            message: `${node.data.label} requires recipient email and subject.`,
+          });
+        }
+      }
+      if (node.data.paletteType === "slack" && !String(node.data.config.channel ?? "").trim() && !String(node.data.config.webhookUrl ?? "").trim())
+        nextIssues.push({
+          nodeId: node.id,
+          message: `${node.data.label} requires a Slack channel or webhook URL.`,
+        });
       if (
-        ["email", "slack"].includes(node.data.paletteType) &&
-        !Object.values(node.data.config).some(Boolean)
+        ["condition", "filter"].includes(node.data.paletteType) &&
+        !String(node.data.config.expression ?? node.data.config.field ?? "").trim()
       )
         nextIssues.push({
           nodeId: node.id,
-          message: `${node.data.label} has missing required fields.`,
+          message: `${node.data.label} requires a condition field or expression.`,
         });
     });
     const adjacency = new Map<string, string[]>();
@@ -614,69 +674,146 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
     );
     if (!nextIssues.length) setToast({ text: "Validated ✓ No issues found." });
     return nextIssues;
-  }, [edges, nodes]);
+  }, [edges, nodes, setNodes]);
 
-  const run = async () => {
+  const applyExecutionSnapshot = useCallback(
+    (steps: { nodeId: string; status: ExecutionStatus; durationMs: number; duration?: number; input: unknown; output: unknown; error?: string; retryCount: number }[]) => {
+      const stepByNode = new Map(steps.map((step) => [step.nodeId, step]));
+      const ordered = orderedNodes(nodesRef.current, edgesRef.current);
+
+      const entries: RunEntry[] = [];
+      for (const node of ordered) {
+        const step = stepByNode.get(node.id);
+        if (!step) continue;
+        entries.push({
+          id: node.id,
+          label: node.data.label,
+          status: step.status,
+          duration: step.durationMs ?? step.duration ?? 0,
+          retry: step.retryCount > 0 ? `${step.retryCount} retries` : "—",
+          input: step.input,
+          output: step.output,
+          error: step.error,
+          failed: step.status === "failed",
+        });
+      }
+      // Include any extra step IDs not present in current ordered map just in case
+      for (const step of steps) {
+        if (!entries.some((e) => e.id === step.nodeId)) {
+          entries.push({
+            id: step.nodeId,
+            label: step.nodeId,
+            status: step.status,
+            duration: step.durationMs ?? step.duration ?? 0,
+            retry: step.retryCount > 0 ? `${step.retryCount} retries` : "—",
+            input: step.input,
+            output: step.output,
+            error: step.error,
+            failed: step.status === "failed",
+          });
+        }
+      }
+      setRunLog(entries);
+      setNodes((current) =>
+        current.map((node) => ({
+          ...node,
+          data: {
+            ...node.data,
+            runStatus: stepByNode.get(node.id)?.status,
+          },
+        })),
+      );
+    },
+    [setNodes],
+  );
+
+  const run = async (overrideTriggerType?: string) => {
     const currentIssues = validate();
     if (currentIssues.length) return;
+
+    const myToken = ++pollRunToken.current;
     setRunning(true);
+    setRunOutcome("running");
+    setRunDurationMs(0);
     setRunLogOpen(true);
     setValidationOpen(false);
-    const entries: RunEntry[] = [];
-    const ordered = orderedNodes(nodes, edges);
-    for (let index = 0; index < ordered.length; index += 1) {
-      const node = ordered[index];
-      const entry: RunEntry = {
-        id: node.id,
-        label: node.data.label,
-        status: "running",
-        duration: 0,
-        retry: "—",
-        input: { sample: true, step: index + 1 },
-        output: null,
-      };
-      entries.push(entry);
-      setRunLog([...entries]);
-      setNodes((current) =>
-        current.map((item) =>
-          item.id === node.id ? { ...item, data: { ...item.data, runStatus: "running" } } : item,
-        ),
-      );
-      await wait(430);
-      if (index === 1 && ordered.length > 2) {
-        entry.status = "failed";
-        entry.failed = true;
-        entry.retry = "Retry 2/3";
-        setRunLog([...entries]);
-        setNodes((current) =>
-          current.map((item) =>
-            item.id === node.id ? { ...item, data: { ...item.data, runStatus: "failed" } } : item,
-          ),
-        );
-        await wait(520);
-        entry.status = "retrying";
-        setRunLog([...entries]);
-        await wait(420);
-      }
-      entry.status = "success";
-      entry.duration = 180 + index * 73;
-      entry.output = { ok: true, sample: `Output from ${node.data.label}` };
-      entry.failed = false;
-      setRunLog([...entries]);
-      setNodes((current) =>
-        current.map((item) =>
-          item.id === node.id ? { ...item, data: { ...item.data, runStatus: "success" } } : item,
-        ),
-      );
-    }
+    setNodes((current) =>
+      current.map((node) => ({ ...node, data: { ...node.data, runStatus: undefined } })),
+    );
+
     try {
-      if (dirty || !hasSavedOnServer.current) await persist(false);
-      const execution = await runWorkflow(workflowId.current);
-      setToast({ text: "Preview run complete (simulated)", runId: execution.id });
-    } catch {
-      setToast({ text: "Preview run complete. Save the workflow to record it." });
+      if (dirtyRef.current || !hasSavedOnServer.current) {
+        const saved = await persist(false);
+        if (!saved || pollRunToken.current !== myToken) {
+          setRunOutcome("failed");
+          setRunning(false);
+          return;
+        }
+      }
+
+      const triggerNode = nodesRef.current.find((node) => node.data.nodeType === "trigger");
+      let parsedPayload: Record<string, unknown> = {};
+      const rawPayload = triggerNode?.data.config.payload;
+      if (rawPayload && typeof rawPayload === "object" && !Array.isArray(rawPayload)) {
+        parsedPayload = rawPayload as Record<string, unknown>;
+      } else if (typeof rawPayload === "string" && rawPayload.trim()) {
+        try {
+          const parsed = JSON.parse(rawPayload);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            parsedPayload = parsed as Record<string, unknown>;
+          }
+        } catch {
+          setToast({ text: "Trigger payload JSON is invalid." });
+          setRunOutcome("failed");
+          setRunning(false);
+          return;
+        }
+      }
+
+      const started = await runWorkflow(workflowId.current, {
+        triggerType: overrideTriggerType ?? triggerNode?.data.paletteType,
+        payload: parsedPayload,
+      });
+
+      if (pollRunToken.current !== myToken) return;
+      setRunOutcome(started.status);
+      applyExecutionSnapshot(started.steps ?? []);
+
+      let latest = started;
+      for (let attempt = 0; attempt < 150 && latest.status === "running"; attempt += 1) {
+        await wait(350);
+        if (pollRunToken.current !== myToken) return;
+        latest = await getExecution(started.id);
+        setRunOutcome(latest.status);
+        setRunDurationMs(latest.durationMs ?? 0);
+        applyExecutionSnapshot(latest.steps ?? []);
+      }
+
+      if (pollRunToken.current !== myToken) return;
+
+      setRunOutcome(latest.status);
+      setRunDurationMs(latest.durationMs ?? 0);
+      if (latest.status === "success") {
+        setToast({ text: "Workflow execution completed.", runId: latest.id });
+      } else if (latest.status === "failed") {
+        setToast({
+          text: latest.error ? `Execution failed: ${latest.error}` : "Workflow execution failed.",
+          runId: latest.id,
+        });
+      } else {
+        setToast({ text: "Execution still running in background.", runId: latest.id });
+      }
+    } catch (reason) {
+      if (pollRunToken.current !== myToken) return;
+      setRunOutcome("failed");
+      setToast({
+        text: reason instanceof Error ? reason.message : "Failed to start workflow execution.",
+      });
+    } finally {
+      if (pollRunToken.current === myToken) {
+        setRunning(false);
+      }
     }
-    setRunning(false);
   };
 
   const updateSelected = (changes: Partial<BuilderNodeData>) => {
@@ -896,10 +1033,10 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
           className="builder-run-button"
           onClick={() => void run()}
           disabled={running}
-          title="Simulated local preview (real execution runs in B6)"
+          title="Run workflow via execution engine"
         >
-          <Zap />
-          {running ? "Previewing…" : "Run preview"}
+          <Play />
+          {running ? "Running…" : "Run"}
         </button>
       </header>
       <div className="builder-workspace">
@@ -1097,6 +1234,11 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
         </main>
         <Inspector
           node={selectedNode}
+          nodes={nodes}
+          edges={edges}
+          workflowId={workflowId.current}
+          hasSavedOnServer={hasSavedOnServer.current}
+          registryEntries={registryEntries}
           tab={inspectorTab}
           setTab={setInspectorTab}
           name={name}
@@ -1121,6 +1263,8 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
           }}
           updateNode={updateSelected}
           updateConfig={updateConfig}
+          onTriggerManualRun={() => void run("manual")}
+          onCopied={(message) => setToast({ text: message })}
           close={() => setSelectedId("")}
         />
       </div>
@@ -1128,22 +1272,10 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
         open={runLogOpen}
         entries={runLog}
         running={running}
+        outcome={runOutcome}
+        durationMs={runDurationMs}
         toggle={() => setRunLogOpen(!runLogOpen)}
-        rerun={(entry) =>
-          setRunLog((current) =>
-            current.map((item) =>
-              item.id === entry.id
-                ? {
-                    ...item,
-                    status: "success",
-                    failed: false,
-                    retry: "Retry 3/3",
-                    output: { ok: true, rerun: true },
-                  }
-                : item,
-            ),
-          )
-        }
+        rerun={() => void run()}
       />
       {aiOpen && (
         <AiAssistant
@@ -1186,7 +1318,7 @@ function WorkflowNode({ data, selected }: NodeProps<CanvasNode>) {
   const condition = data.paletteType === "condition";
   return (
     <article
-      className={`canvas-workflow-node ${selected ? "selected" : ""} ${data.runStatus ? `run-${data.runStatus}` : ""} ${data.issue ? "invalid" : ""} ${data.generated ? "generated" : ""}`}
+      className={`canvas-workflow-node node-kind-${data.nodeType} ${selected ? "selected" : ""} ${data.runStatus ? `run-${data.runStatus}` : ""} ${data.issue ? "invalid" : ""} ${data.generated ? "generated" : ""}`}
     >
       <Handle type="target" position={Position.Left} />
       <header>
@@ -1223,6 +1355,11 @@ function WorkflowNode({ data, selected }: NodeProps<CanvasNode>) {
 
 function Inspector({
   node,
+  nodes,
+  edges,
+  workflowId,
+  hasSavedOnServer,
+  registryEntries,
   tab,
   setTab,
   name,
@@ -1235,9 +1372,16 @@ function Inspector({
   setErrorHandling,
   updateNode,
   updateConfig,
+  onTriggerManualRun,
+  onCopied,
   close,
 }: {
   node?: CanvasNode;
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+  workflowId: string;
+  hasSavedOnServer: boolean;
+  registryEntries: Record<string, RegistryEntry>;
   tab: "settings" | "retry" | "output";
   setTab: (tab: "settings" | "retry" | "output") => void;
   name: string;
@@ -1250,6 +1394,8 @@ function Inspector({
   setErrorHandling: (value: string) => void;
   updateNode: (changes: Partial<BuilderNodeData>) => void;
   updateConfig: (key: string, value: unknown) => void;
+  onTriggerManualRun: () => void;
+  onCopied: (message: string) => void;
   close: () => void;
 }) {
   return (
@@ -1298,7 +1444,18 @@ function Inspector({
             setErrorHandling={setErrorHandling}
           />
         ) : tab === "settings" ? (
-          <NodeSettings node={node} updateNode={updateNode} updateConfig={updateConfig} />
+          <NodeSettings
+            node={node}
+            nodes={nodes}
+            edges={edges}
+            workflowId={workflowId}
+            hasSavedOnServer={hasSavedOnServer}
+            registryEntry={registryEntries[node.data.paletteType]}
+            updateNode={updateNode}
+            updateConfig={updateConfig}
+            onTriggerManualRun={onTriggerManualRun}
+            onCopied={onCopied}
+          />
         ) : tab === "retry" ? (
           <RetrySettings node={node} updateConfig={updateConfig} />
         ) : (
@@ -1365,16 +1522,77 @@ function WorkflowSettings({
 
 function NodeSettings({
   node,
+  nodes,
+  edges,
+  workflowId,
+  hasSavedOnServer,
+  registryEntry,
   updateNode,
   updateConfig,
+  onTriggerManualRun,
+  onCopied,
 }: {
   node: CanvasNode;
+  nodes: CanvasNode[];
+  edges: CanvasEdge[];
+  workflowId: string;
+  hasSavedOnServer: boolean;
+  registryEntry?: RegistryEntry;
   updateNode: (changes: Partial<BuilderNodeData>) => void;
   updateConfig: (key: string, value: unknown) => void;
+  onTriggerManualRun: () => void;
+  onCopied: (message: string) => void;
 }) {
   const config = node.data.config;
+  const variableOptions = useMemo(
+    () =>
+      ["condition", "filter"].includes(node.data.paletteType)
+        ? getUpstreamVariableOptions(
+            node.id,
+            nodes.map((item) => ({
+              id: item.id,
+              type: item.data.nodeType,
+              label: item.data.label,
+            })),
+            edges,
+          )
+        : [],
+    [edges, node.data.paletteType, node.id, nodes],
+  );
+
+  const conditionField = String(config.field ?? "payload.status");
+  const conditionOperator = String(
+    config.operator ?? "equals",
+  ) as ConditionOperatorOption["value"];
+  const conditionValue = String(config.value ?? "");
+
+  const updateConditionRule = (
+    nextField: string,
+    nextOperator: ConditionOperatorOption["value"],
+    nextValue: string,
+  ) => {
+    updateNode({
+      config: {
+        ...config,
+        field: nextField,
+        operator: nextOperator,
+        value: nextValue,
+        expression: buildJsonataExpression(nextField, nextOperator, nextValue),
+      },
+    });
+  };
+
+  const inboundWebhookUrl = `${BASE_URL}/webhooks/${workflowId}`;
+  const manualPayloadText =
+    typeof config.payload === "string"
+      ? config.payload
+      : JSON.stringify(config.payload ?? {}, null, 2);
+
   return (
     <div className="inspector-fields">
+      {registryEntry?.description && (
+        <small className="inspector-registry-note">{registryEntry.description}</small>
+      )}
       <label>
         Node label
         <input
@@ -1382,6 +1600,103 @@ function NodeSettings({
           onChange={(event) => updateNode({ label: event.target.value })}
         />
       </label>
+      {node.data.paletteType === "manual" && (
+        <>
+          <label>
+            Test payload (JSON)
+            <textarea
+              value={manualPayloadText}
+              onChange={(event) => updateConfig("payload", event.target.value)}
+              rows={4}
+              placeholder='{"status": "ready", "amount": 250}'
+            />
+            <small>Passed as trigger & payload data when triggered manually.</small>
+          </label>
+          <button
+            type="button"
+            className="builder-inline-run"
+            onClick={onTriggerManualRun}
+          >
+            <Zap size={14} />
+            Trigger manual run
+          </button>
+        </>
+      )}
+      {node.data.paletteType === "webhook" && (
+        <>
+          <label>
+            Inbound webhook endpoint
+            <div className="builder-webhook-copy">
+              <input value={inboundWebhookUrl} readOnly aria-label="Inbound webhook URL" />
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(inboundWebhookUrl);
+                  onCopied("Webhook URL copied.");
+                }}
+              >
+                <Copy size={13} />
+                Copy
+              </button>
+            </div>
+            <small>
+              {hasSavedOnServer
+                ? "Send HTTP POST JSON to this endpoint to execute the workflow."
+                : "Save workflow first to activate this inbound endpoint."}
+            </small>
+          </label>
+          <label>
+            HTTP method
+            <select
+              value={String(config.method ?? "POST")}
+              onChange={(event) => updateConfig("method", event.target.value)}
+            >
+              <option>POST</option>
+              <option>GET</option>
+            </select>
+          </label>
+          <label>
+            Path tag
+            <input
+              value={String(config.path ?? "/incoming")}
+              onChange={(event) => updateConfig("path", event.target.value)}
+              placeholder="/incoming"
+            />
+          </label>
+          <label>
+            Shared secret (optional)
+            <input
+              value={String(config.secret ?? "")}
+              onChange={(event) => updateConfig("secret", event.target.value)}
+              placeholder="Sent as x-webhook-secret header"
+            />
+          </label>
+        </>
+      )}
+      {node.data.paletteType === "schedule" && (
+        <>
+          <label>
+            Interval
+            <select
+              value={String(config.interval ?? "Every weekday")}
+              onChange={(event) => updateConfig("interval", event.target.value)}
+            >
+              <option>Every minute</option>
+              <option>Every hour</option>
+              <option>Every weekday</option>
+              <option>Custom cron</option>
+            </select>
+          </label>
+          <label>
+            Cron expression
+            <input
+              value={String(config.cron ?? "0 9 * * 1-5")}
+              onChange={(event) => updateConfig("cron", event.target.value)}
+              placeholder="0 9 * * 1-5"
+            />
+          </label>
+        </>
+      )}
       {node.data.paletteType === "api" && (
         <>
           <label>
@@ -1393,6 +1708,7 @@ function NodeSettings({
               <option>GET</option>
               <option>POST</option>
               <option>PUT</option>
+              <option>PATCH</option>
               <option>DELETE</option>
             </select>
           </label>
@@ -1405,7 +1721,7 @@ function NodeSettings({
             />
           </label>
           <label>
-            Headers
+            Headers (JSON)
             <textarea
               value={String(config.headers ?? "{}")}
               onChange={(event) => updateConfig("headers", event.target.value)}
@@ -1413,7 +1729,7 @@ function NodeSettings({
             />
           </label>
           <label>
-            Body
+            Body (supports {"{{payload.key}}"} templates)
             <textarea
               value={String(config.body ?? "{}")}
               onChange={(event) => updateConfig("body", event.target.value)}
@@ -1422,38 +1738,173 @@ function NodeSettings({
           </label>
         </>
       )}
-      {node.data.paletteType === "schedule" && (
+      {node.data.paletteType === "email" && (
         <>
           <label>
-            Interval
-            <select
-              value={String(config.interval ?? "")}
-              onChange={(event) => updateConfig("interval", event.target.value)}
-            >
-              <option>Every weekday</option>
-              <option>Every hour</option>
-              <option>Custom cron</option>
-            </select>
+            Recipient email
+            <input
+              type="email"
+              value={String(config.to ?? "")}
+              onChange={(event) => updateConfig("to", event.target.value)}
+              placeholder="ops@company.com"
+            />
           </label>
           <label>
-            Cron expression
+            Subject
             <input
-              value={String(config.cron ?? "")}
-              onChange={(event) => updateConfig("cron", event.target.value)}
+              value={String(config.subject ?? "")}
+              onChange={(event) => updateConfig("subject", event.target.value)}
+              placeholder="Workflow alert: {{payload.status}}"
+            />
+          </label>
+          <label>
+            Message body
+            <textarea
+              value={String(config.body ?? "")}
+              onChange={(event) => updateConfig("body", event.target.value)}
+              rows={4}
+              placeholder="Details from upstream steps..."
             />
           </label>
         </>
       )}
-      {["condition", "filter"].includes(node.data.paletteType) && (
+      {node.data.paletteType === "slack" && (
+        <>
+          <label>
+            Slack channel
+            <input
+              value={String(config.channel ?? "#automation")}
+              onChange={(event) => updateConfig("channel", event.target.value)}
+              placeholder="#automation"
+            />
+          </label>
+          <label>
+            Message text
+            <textarea
+              value={String(config.message ?? "")}
+              onChange={(event) => updateConfig("message", event.target.value)}
+              rows={3}
+              placeholder="Order update: {{payload.status}}"
+            />
+          </label>
+          <label>
+            Incoming webhook URL (optional)
+            <input
+              value={String(config.webhookUrl ?? "")}
+              onChange={(event) => updateConfig("webhookUrl", event.target.value)}
+              placeholder="https://hooks.slack.com/services/..."
+            />
+          </label>
+        </>
+      )}
+      {node.data.paletteType === "database" && (
+        <>
+          <label>
+            Target table or sheet
+            <input
+              value={String(config.destination ?? "Workflow records")}
+              onChange={(event) => updateConfig("destination", event.target.value)}
+            />
+          </label>
+          <label>
+            Operation
+            <select
+              value={String(config.operation ?? "insert")}
+              onChange={(event) => updateConfig("operation", event.target.value)}
+            >
+              <option value="insert">Insert row</option>
+              <option value="upsert">Upsert record</option>
+              <option value="append">Append log</option>
+            </select>
+          </label>
+        </>
+      )}
+      {node.data.paletteType === "delay" && (
         <label>
-          Expression
-          <textarea
-            value={String(config.expression ?? "")}
-            onChange={(event) => updateConfig("expression", event.target.value)}
-            rows={5}
+          Wait duration
+          <input
+            value={String(config.duration ?? "200ms")}
+            onChange={(event) => updateConfig("duration", event.target.value)}
+            placeholder="500ms or 2s"
           />
-          <small>Use dot notation, operators, and quoted values.</small>
+          <small>Accepts ms, s, or m (e.g. 500ms, 2s).</small>
         </label>
+      )}
+      {["condition", "filter"].includes(node.data.paletteType) && (
+        <>
+          <label>
+            Pick upstream variable
+            <select
+              value={
+                variableOptions.some((opt) => opt.path === conditionField)
+                  ? conditionField
+                  : "__custom__"
+              }
+              onChange={(event) => {
+                if (event.target.value !== "__custom__") {
+                  updateConditionRule(event.target.value, conditionOperator, conditionValue);
+                }
+              }}
+            >
+              {variableOptions.map((opt) => (
+                <option value={opt.path} key={opt.path}>
+                  {opt.label} ({opt.path})
+                </option>
+              ))}
+              <option value="__custom__">Custom variable path…</option>
+            </select>
+          </label>
+          <label>
+            Variable path
+            <input
+              value={conditionField}
+              onChange={(event) =>
+                updateConditionRule(event.target.value, conditionOperator, conditionValue)
+              }
+              placeholder="payload.amount"
+            />
+          </label>
+          <label>
+            Operator
+            <select
+              value={conditionOperator}
+              onChange={(event) =>
+                updateConditionRule(
+                  conditionField,
+                  event.target.value as ConditionOperatorOption["value"],
+                  conditionValue,
+                )
+              }
+            >
+              {CONDITION_OPERATORS.map((op) => (
+                <option value={op.value} key={op.value}>
+                  {op.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {conditionOperator !== "exists" && (
+            <label>
+              Compare value
+              <input
+                value={conditionValue}
+                onChange={(event) =>
+                  updateConditionRule(conditionField, conditionOperator, event.target.value)
+                }
+                placeholder="ready or 100"
+              />
+            </label>
+          )}
+          <label>
+            JSONata expression (evaluated at runtime)
+            <textarea
+              value={String(config.expression ?? "")}
+              onChange={(event) => updateConfig("expression", event.target.value)}
+              rows={3}
+            />
+            <small>True branch executes when truthy; False branch executes otherwise.</small>
+          </label>
+        </>
       )}
       {["agent", "summarize", "classify"].includes(node.data.paletteType) && (
         <label>
@@ -1465,22 +1916,16 @@ function NodeSettings({
           />
         </label>
       )}
-      {!["api", "schedule", "condition", "filter", "agent", "summarize", "classify"].includes(
-        node.data.paletteType,
-      ) && (
+      {node.data.paletteType === "merge" && (
         <label>
-          Configuration
-          <textarea
-            value={JSON.stringify(config, null, 2)}
-            onChange={(event) => {
-              try {
-                updateNode({ config: JSON.parse(event.target.value) });
-              } catch {
-                /* Keep the previous valid object. */
-              }
-            }}
-            rows={7}
-          />
+          Merge strategy
+          <select
+            value={String(config.strategy ?? "Wait for all paths")}
+            onChange={(event) => updateConfig("strategy", event.target.value)}
+          >
+            <option>Wait for all paths</option>
+            <option>Continue first completed branch</option>
+          </select>
         </label>
       )}
     </div>
@@ -1596,25 +2041,36 @@ function RunLog({
   open,
   entries,
   running,
+  outcome,
+  durationMs,
   toggle,
   rerun,
 }: {
   open: boolean;
   entries: RunEntry[];
   running: boolean;
+  outcome: ExecutionStatus | null;
+  durationMs: number;
   toggle: () => void;
-  rerun: (entry: RunEntry) => void;
+  rerun: () => void;
 }) {
   return (
     <section className={`builder-run-log ${open ? "open" : ""}`}>
       <button className="run-log-handle" onClick={toggle}>
         {open ? <PanelBottomClose /> : <PanelBottomOpen />}
-        <strong>Run log (Local preview)</strong>
-        {running && (
+        <strong>Execution output</strong>
+        {running ? (
           <span>
             <i />
-            Live
+            Running
           </span>
+        ) : (
+          outcome && (
+            <b className={`run-log-outcome status-${outcome}`}>
+              {outcome === "success" ? "Success" : outcome === "failed" ? "Failed" : outcome}
+              {durationMs > 0 ? ` · ${durationMs}ms` : ""}
+            </b>
+          )
         )}
         <small>{entries.length} steps</small>
         <ChevronDown />
@@ -1623,12 +2079,12 @@ function RunLog({
         <div className="run-log-entries">
           {!entries.length ? (
             <p>
-              Run a local preview to inspect simulated step-level input, output, retries, and
-              duration.
+              Click Run to execute this workflow via BullMQ and inspect per-node inputs, outputs,
+              branch routing, and duration.
             </p>
           ) : (
             entries.map((entry, index) => (
-              <details key={entry.id}>
+              <details key={entry.id} open={entry.failed}>
                 <summary>
                   <span className={`status-${entry.status}`}>
                     <i />
@@ -1636,7 +2092,9 @@ function RunLog({
                   </span>
                   <strong>{entry.label}</strong>
                   <b className={`status-${entry.status}`}>{entry.status}</b>
-                  <small>{entry.duration ? `${entry.duration}ms` : "In progress"}</small>
+                  <small>
+                    {entry.status === "running" ? "In progress" : `${entry.duration}ms`}
+                  </small>
                   <em>{entry.retry}</em>
                   <ChevronDown />
                 </summary>
@@ -1646,13 +2104,17 @@ function RunLog({
                     <pre>{JSON.stringify(entry.input, null, 2)}</pre>
                   </section>
                   <section>
-                    <span>Output</span>
-                    <pre>{JSON.stringify(entry.output, null, 2)}</pre>
+                    <span>{entry.error ? "Error" : "Output"}</span>
+                    {entry.error ? (
+                      <pre className="run-log-error">{entry.error}</pre>
+                    ) : (
+                      <pre>{JSON.stringify(entry.output, null, 2)}</pre>
+                    )}
                   </section>
                   {entry.failed && (
-                    <button onClick={() => rerun(entry)}>
+                    <button type="button" onClick={rerun}>
                       <RotateCcw />
-                      Re-run this step
+                      Re-run workflow
                     </button>
                   )}
                 </div>
@@ -1842,35 +2304,62 @@ function canvasEdgeToApi(edge: CanvasEdge): ApiEdge {
 }
 
 function inferPaletteType(node: ApiNode): PaletteType {
-  const text = `${node.label} ${JSON.stringify(node.config)}`.toLowerCase();
+  const config = node.config ?? {};
+  const text = `${node.label} ${JSON.stringify(config)}`.toLowerCase();
   if (node.type === "trigger")
-    return text.includes("webhook")
+    return text.includes("webhook") || typeof config.path === "string"
       ? "webhook"
-      : text.includes("cron") || text.includes("monday")
+      : text.includes("schedule") ||
+          text.includes("cron") ||
+          text.includes("monday") ||
+          typeof config.cron === "string"
         ? "schedule"
         : "manual";
   if (node.type === "api") return "api";
   if (node.type === "condition")
-    return text.includes("merge") || "strategy" in (node.config ?? {})
+    return text.includes("merge") || "strategy" in config
       ? "merge"
       : text.includes("filter")
         ? "filter"
         : "condition";
   if (node.type === "agent")
     return text.includes("summar") ? "summarize" : text.includes("classif") ? "classify" : "agent";
-  if (text.includes("email")) return "email";
-  if (text.includes("slack") || text.includes("alert")) return "slack";
-  if (text.includes("sheet") || text.includes("database") || text.includes("log"))
+  if (text.includes("email") || (typeof config.to === "string" && "subject" in config))
+    return "email";
+  if (text.includes("slack") || text.includes("alert") || typeof config.channel === "string")
+    return "slack";
+  if (
+    text.includes("sheet") ||
+    text.includes("database") ||
+    text.includes("log") ||
+    typeof config.destination === "string"
+  )
     return "database";
   return "delay";
 }
 
 function nodeSummary(data: BuilderNodeData) {
+  if (data.paletteType === "webhook")
+    return `${data.config.method ?? "POST"} ${data.config.path ?? "/incoming"}`;
+  if (data.paletteType === "manual") return "Click Run or Trigger";
   if (data.paletteType === "api")
     return `${data.config.method ?? "GET"} · ${data.config.url || "URL required"}`;
+  if (data.paletteType === "email")
+    return data.config.to ? `To ${String(data.config.to)}` : "Recipient required";
+  if (data.paletteType === "slack")
+    return String(data.config.channel || data.config.webhookUrl || "#automation");
+  if (data.paletteType === "database")
+    return String(data.config.destination ?? "Workflow records");
+  if (data.paletteType === "delay") return `Wait ${String(data.config.duration ?? "200ms")}`;
   if (data.paletteType === "schedule") return String(data.config.interval ?? "Configure schedule");
-  if (["condition", "filter"].includes(data.paletteType))
-    return String(data.config.expression ?? "Add expression");
+  if (["condition", "filter"].includes(data.paletteType)) {
+    if (data.config.field && data.config.operator) {
+      return `${String(data.config.field)} ${String(data.config.operator)} ${String(
+        data.config.value ?? "",
+      )}`.trim();
+    }
+    return String(data.config.expression ?? "Configure condition");
+  }
   return Object.values(data.config).find(Boolean)?.toString() ?? "Ready to configure";
 }
 

@@ -5699,6 +5699,36 @@
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--error) 10%, transparent);
 }
 
+.canvas-workflow-node.run-skipped {
+  opacity: 0.6;
+  border-style: dashed;
+}
+
+.canvas-workflow-node.node-kind-trigger header > span {
+  color: #b45309;
+  background: color-mix(in srgb, #f59e0b 14%, transparent);
+}
+
+.canvas-workflow-node.node-kind-api header > span {
+  color: #1d4ed8;
+  background: color-mix(in srgb, #3b82f6 14%, transparent);
+}
+
+.canvas-workflow-node.node-kind-action header > span {
+  color: #047857;
+  background: color-mix(in srgb, #10b981 14%, transparent);
+}
+
+.canvas-workflow-node.node-kind-condition header > span {
+  color: #7c3aed;
+  background: color-mix(in srgb, #8b5cf6 14%, transparent);
+}
+
+.canvas-workflow-node.node-kind-agent header > span {
+  color: #be185d;
+  background: color-mix(in srgb, #ec4899 14%, transparent);
+}
+
 .canvas-workflow-node header {
   display: flex;
   align-items: center;
@@ -6402,6 +6432,103 @@
 
 .run-log-entries details > div > button svg {
   width: 11px;
+}
+
+.run-log-outcome {
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-family: var(--mono);
+  font-size: 7px;
+  text-transform: uppercase;
+}
+
+.run-log-outcome.status-success {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+}
+
+.run-log-outcome.status-failed {
+  color: var(--error);
+  background: color-mix(in srgb, var(--error) 12%, transparent);
+}
+
+.run-log-error {
+  color: var(--error) !important;
+  border: 1px solid color-mix(in srgb, var(--error) 28%, transparent);
+}
+
+.builder-inline-run {
+  width: 100%;
+  min-height: 33px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--white);
+  background: var(--accent);
+  border: 0;
+  border-radius: 8px;
+  font-size: 8px;
+  font-weight: 600;
+}
+
+.builder-webhook-copy {
+  display: flex;
+  gap: 5px;
+}
+
+.builder-webhook-copy input {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--mono);
+  font-size: 7px;
+}
+
+.builder-webhook-copy button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 9px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  font-size: 7px;
+  font-weight: 600;
+}
+
+.inspector-registry-note {
+  display: block;
+  color: var(--ink-muted);
+  font-size: 7.5px;
+  line-height: 1.4;
+}
+
+.product-status.status-skipped {
+  color: var(--ink-muted);
+  background: var(--surface);
+}
+
+.execution-status-cell {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.execution-status-ok {
+  color: var(--success);
+}
+
+.execution-status-fail {
+  color: var(--error);
+}
+
+.execution-status-running {
+  color: var(--running);
+}
+
+.execution-clickable-row {
+  cursor: pointer;
 }
 
 .builder-ai-panel {
