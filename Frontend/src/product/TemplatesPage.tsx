@@ -66,12 +66,15 @@ export function TemplatesPage() {
         position: { x: 80 + index * 230, y: step.type === "condition" ? 130 : 180 },
         config: templateNodeConfig(step.type),
       }));
-      const edges = nodes.slice(1).map((node, index) => ({
-        id: `edge_${stamp}_${index}`,
-        source: nodes[index].id,
-        target: node.id,
-        condition: template.steps[index].type === "condition" ? "True" : undefined,
-      }));
+      const edges = nodes.slice(1).map((node, index) => {
+        const isCondition = template.steps[index].type === "condition";
+        return {
+          id: `edge_${stamp}_${index}`,
+          source: nodes[index].id,
+          target: node.id,
+          ...(isCondition ? { sourceHandle: "true", condition: "True" } : {}),
+        };
+      });
       const workflow = await saveWorkflow(
         {
           id: `wf_${stamp}`,

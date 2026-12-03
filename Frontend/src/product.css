@@ -5364,7 +5364,9 @@
 }
 
 .builder-tool-group .builder-zoom-value {
-  width: 32px;
+  width: auto;
+  min-width: 40px;
+  padding: 0 6px;
   font-family: var(--mono);
   font-size: 7px;
 }
@@ -5610,6 +5612,31 @@
   min-width: 0;
   overflow: hidden;
   background: var(--canvas-bg);
+}
+
+.builder-canvas.drag-over::after {
+  content: "";
+  position: absolute;
+  inset: 8px;
+  border: 2px dashed var(--accent-soft);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.builder-canvas .react-flow__edgeupdater {
+  opacity: 0;
+  fill: var(--card);
+  stroke: var(--accent);
+  stroke-width: 2;
+  transition: opacity 0.15s ease;
+}
+
+.builder-canvas .react-flow__edge:hover .react-flow__edgeupdater,
+.builder-canvas .react-flow__edge.selected .react-flow__edgeupdater,
+.builder-canvas .react-flow__edgeupdater:hover {
+  opacity: 1;
 }
 
 .builder-canvas .react-flow__minimap {
@@ -5864,6 +5891,11 @@
 
 .builder-canvas-controls button:hover {
   color: var(--ink);
+  background: var(--surface);
+}
+
+.builder-canvas-controls button[aria-pressed="true"] {
+  color: var(--accent);
   background: var(--surface);
 }
 
