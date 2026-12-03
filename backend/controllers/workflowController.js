@@ -52,10 +52,85 @@ const findOwnedWorkflow = async (id, userId, res) => {
 };
 
 /**
+ * Checks whether a value is a non-null plain JSON object.
+ */
+const isPlainObject = (value) => Boolean(value && typeof value === 'object' && !Array.isArray(value));
+
+/**
+ * Validates and normalizes workflow nodes so every node persists valid numeric (x, y) layout coordinates.
+ */
+const validateNodesLayout = (nodes) => {
+  if (!Array.isArray(nodes)) {
+    return { error: 'Nodes must be an array.' };
+  }
+
+  const sanitizedNodes = [];
+  for (const node of nodes) {
+    if (!isPlainObject(node) || typeof node.id !== 'string' || node.id.trim().length === 0) {
+      return { error: 'Each node must be an object with a non-empty string id.' };
+    }
+
+    if (
+      !isPlainObject(node.position) ||
+      typeof node.position.x !== 'number' ||
+      !Number.isFinite(node.position.x) ||
+      typeof node.position.y !== 'number' ||
+      !Number.isFinite(node.position.y)
+    ) {
+      return {
+        error: 'Each node must include a valid position with numeric x and y coordinates.',
+      };
+    }
+
+    sanitizedNodes.push({
+      ...node,
+      position: {
+        x: node.position.x,
+        y: node.position.y,
+      },
+    });
+  }
+
+  return { nodes: sanitizedNodes };
+};
+
+/**
+ * Validates workflow edges and optional React Flow handle metadata before JSONB persistence.
+ */
+const validateEdgesPayload = (edges) => {
+  if (!Array.isArray(edges)) {
+    return { error: 'Edges must be an array.' };
+  }
+
+  for (const edge of edges) {
+    if (
+      !isPlainObject(edge) ||
+      typeof edge.id !== 'string' ||
+      edge.id.trim().length === 0 ||
+      typeof edge.source !== 'string' ||
+      edge.source.trim().length === 0 ||
+      typeof edge.target !== 'string' ||
+      edge.target.trim().length === 0
+    ) {
+      return { error: 'Each edge must be an object with non-empty string id, source, and target.' };
+    }
+
+    const optionalFields = [edge.sourceHandle, edge.targetHandle, edge.condition];
+    if (optionalFields.some((val) => val !== undefined && val !== null && typeof val !== 'string')) {
+      return {
+        error: 'Edge sourceHandle, targetHandle, and condition must be strings when provided.',
+      };
+    }
+  }
+
+  return { edges };
+};
+
+/**
  * Validates workflow request body fields for create and update handlers.
  */
 const validateWorkflowPayload = (body, { isCreate }) => {
-  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+  if (!isPlainObject(body)) {
     return { error: 'Request body must be a JSON object.' };
   }
 
@@ -82,12 +157,18 @@ const validateWorkflowPayload = (body, { isCreate }) => {
     return { error: "Status must be one of 'draft', 'active', or 'paused'." };
   }
 
-  if (nodes !== undefined && !Array.isArray(nodes)) {
-    return { error: 'Nodes must be an array.' };
+  let validatedNodes = nodes;
+  if (nodes !== undefined) {
+    const nodeResult = validateNodesLayout(nodes);
+    if (nodeResult.error) return { error: nodeResult.error };
+    validatedNodes = nodeResult.nodes;
   }
 
-  if (edges !== undefined && !Array.isArray(edges)) {
-    return { error: 'Edges must be an array.' };
+  let validatedEdges = edges;
+  if (edges !== undefined) {
+    const edgeResult = validateEdgesPayload(edges);
+    if (edgeResult.error) return { error: edgeResult.error };
+    validatedEdges = edgeResult.edges;
   }
 
   const resolvedTrigger = trigger !== undefined ? trigger : triggerTypeSnake;
@@ -117,8 +198,8 @@ const validateWorkflowPayload = (body, { isCreate }) => {
       trigger: resolvedTrigger,
       schedule,
       errorHandling: resolvedErrorHandling,
-      nodes,
-      edges,
+      nodes: validatedNodes,
+      edges: validatedEdges,
     },
   };
 };

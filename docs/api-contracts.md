@@ -227,7 +227,7 @@
 }
 ```
 * Required: `name` (non-empty string).
-* Optional (with defaults): `description` (`""`), `status` (`"draft"`, one of `"draft" | "active" | "paused"`), `trigger` (`"Manual trigger"`), `schedule` (`"Trigger controlled"`), `errorHandling` (`"Stop and notify"`), `nodes` (`[]` array), `edges` (`[]` array).
+* Optional (with defaults): `description` (`""`), `status` (`"draft"`, one of `"draft" | "active" | "paused"`), `trigger` (`"Manual trigger"`), `schedule` (`"Trigger controlled"`), `errorHandling` (`"Stop and notify"`), `nodes` (`[]` array; each node requires non-empty `id` and finite numeric `position: { x, y }`), `edges` (`[]` array; each edge requires non-empty `id`, `source`, `target`, and supports optional `sourceHandle`, `targetHandle`, `condition` strings).
 
 **Success Response (`201 Created`):**
 ```json
@@ -255,7 +255,7 @@
 ```
 
 **Error Responses:**
-* `400 Bad Request` — Validation error (e.g., `{ "message": "Workflow name must be a non-empty string." }`, `{ "message": "Nodes must be an array." }`, `{ "message": "Edges must be an array." }`, `{ "message": "Status must be one of 'draft', 'active', or 'paused'." }`).
+* `400 Bad Request` — Validation error (e.g., `{ "message": "Workflow name must be a non-empty string." }`, `{ "message": "Each node must include a valid position with numeric x and y coordinates." }`, `{ "message": "Each edge must be an object with non-empty string id, source, and target." }`, `{ "message": "Status must be one of 'draft', 'active', or 'paused'." }`).
 * `401 Unauthorized` — Missing, invalid, or expired JWT token.
 
 ---
