@@ -285,4 +285,111 @@ describe("B2 workflowValidator", () => {
       statusCode: 400,
     });
   });
+
+  it("ignores visual node (x, y) positions and preserves DAG execution order", () => {
+    const baseNodes: WorkflowNode[] = [
+      {
+        id: "t1",
+        type: "trigger",
+        label: "Webhook",
+        position: { x: 40, y: 100 },
+        config: {},
+      },
+      {
+        id: "c1",
+        type: "condition",
+        label: "Check",
+        position: { x: 240, y: 100 },
+        config: { expression: "payload.ok === true" },
+      },
+      {
+        id: "a1",
+        type: "action",
+        label: "Notify",
+        position: { x: 460, y: 40 },
+        config: {},
+      },
+    ];
+    const repositionedNodes: WorkflowNode[] = [
+      { ...baseNodes[0], position: { x: 920, y: -140 } },
+      { ...baseNodes[1], position: { x: 120, y: 540 } },
+      { ...baseNodes[2], position: { x: -200, y: 20 } },
+    ];
+    const edges: WorkflowEdge[] = [
+      { id: "e1", source: "t1", target: "c1" },
+      {
+        id: "e2",
+        source: "c1",
+        target: "a1",
+        sourceHandle: "true",
+        condition: "True",
+      },
+    ];
+
+    const baseResult = validateWorkflowGraph({ nodes: baseNodes, edges });
+    const movedResult = validateWorkflowGraph({
+      nodes: repositionedNodes,
+      edges,
+    });
+
+    expect(baseResult.valid).toBe(true);
+    expect(movedResult.valid).toBe(true);
+    expect(movedResult.executionOrder).toEqual(baseResult.executionOrder);
+    expect(movedResult.executionOrder).toEqual(["t1", "c1", "a1"]);
+  });
+
+  it("validates reconnected edges with sourceHandle and targetHandle metadata", () => {
+    const nodes: WorkflowNode[] = [
+      {
+        id: "t1",
+        type: "trigger",
+        label: "Manual",
+        position: { x: 0, y: 0 },
+        config: {},
+      },
+      {
+        id: "c1",
+        type: "condition",
+        label: "Flagged?",
+        position: { x: 200, y: 0 },
+        config: { expression: "payload.flagged === true" },
+      },
+      {
+        id: "a1",
+        type: "action",
+        label: "Escalate",
+        position: { x: 420, y: -60 },
+        config: {},
+      },
+      {
+        id: "a2",
+        type: "action",
+        label: "Archive",
+        position: { x: 420, y: 80 },
+        config: {},
+      },
+    ];
+
+    const reconnectedEdges: WorkflowEdge[] = [
+      { id: "e1", source: "t1", target: "c1", targetHandle: "in" },
+      {
+        id: "e2",
+        source: "c1",
+        target: "a2",
+        sourceHandle: "true",
+        condition: "True",
+      },
+      {
+        id: "e3",
+        source: "c1",
+        target: "a1",
+        sourceHandle: "false",
+        condition: "False",
+      },
+    ];
+
+    const result = validateWorkflowGraph({ nodes, edges: reconnectedEdges });
+    expect(result.valid).toBe(true);
+    expect(result.executionOrder).toEqual(["t1", "c1", "a2", "a1"]);
+  });
 });
