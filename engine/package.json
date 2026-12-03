@@ -6,13 +6,18 @@
   "main": "./src/index.ts",
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "start": "tsx src/workerMain.ts",
+    "dev": "tsx watch src/workerMain.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },
   "dependencies": {
+    "bullmq": "^6.7.12",
+    "dotenv": "^18.0.10",
     "jsonata": "^2.0.6",
     "pg": "^8.23.1",
-    "socket.io": "^4.8.1"
+    "socket.io": "^4.8.1",
+    "tsx": "^4.23.15"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
