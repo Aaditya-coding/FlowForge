@@ -361,4 +361,70 @@ test('Workflow CRUD routes enforce auth, validation, and per-user ownership', as
     assert.equal(listed.status, 200);
     assert.deepEqual(listed.data[0].nodes[0].position, { x: -40, y: 160 });
   });
+
+  await t.test('validates B5 condition operator and expression syntax on save', async () => {
+    const badOperator = await request(baseUrl, '/workflows', {
+      method: 'POST',
+      token: user1Token,
+      body: {
+        name: 'Bad Condition Operator',
+        nodes: [
+          {
+            id: 'c1',
+            type: 'condition',
+            label: 'Check amount',
+            position: { x: 100, y: 100 },
+            config: { field: 'payload.amount', operator: 'regex_magic', value: '100' },
+          },
+        ],
+        edges: [],
+      },
+    });
+    assert.equal(badOperator.status, 400);
+
+    const badSyntax = await request(baseUrl, '/workflows', {
+      method: 'POST',
+      token: user1Token,
+      body: {
+        name: 'Bad Condition Expression',
+        nodes: [
+          {
+            id: 'c1',
+            type: 'condition',
+            label: 'Broken syntax',
+            position: { x: 100, y: 100 },
+            config: { expression: 'payload.amount === (((' },
+          },
+        ],
+        edges: [],
+      },
+    });
+    assert.equal(badSyntax.status, 400);
+
+    const validCondition = await request(baseUrl, '/workflows', {
+      method: 'POST',
+      token: user1Token,
+      body: {
+        name: 'Valid Condition Workflow',
+        nodes: [
+          { id: 't1', type: 'trigger', label: 'Manual', position: { x: 40, y: 100 }, config: {} },
+          {
+            id: 'c1',
+            type: 'condition',
+            label: 'High value?',
+            position: { x: 260, y: 100 },
+            config: {
+              field: 'payload.amount',
+              operator: 'greater_than',
+              value: '100',
+              expression: 'payload.amount > 100',
+            },
+          },
+        ],
+        edges: [{ id: 'e1', source: 't1', target: 'c1' }],
+      },
+    });
+    assert.equal(validCondition.status, 201);
+    assert.equal(validCondition.data.nodes[1].config.operator, 'greater_than');
+  });
 });

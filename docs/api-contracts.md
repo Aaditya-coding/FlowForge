@@ -317,3 +317,34 @@ Any subset or full set of workflow fields (`name`, `description`, `status`, `tri
 * `401 Unauthorized` — Missing, invalid, or expired JWT token.
 * `403 Forbidden` — `{ "message": "Forbidden: You do not have access to this workflow." }`
 * `404 Not Found` — `{ "message": "Workflow not found." }`
+
+
+---
+
+# FlowForge API Contracts — Registry, Webhooks & Executions (B4–B7)
+
+## 1. Trigger & Action Registries (B4)
+* `GET /triggers` — Public catalog `{ "triggers": [...] }` (`manual`, `webhook`, `schedule`)
+* `GET /actions` — Public catalog `{ "actions": [...] }` (`api`, `email`, `slack`, `database`, `delay`)
+* `GET /registry` — Combined `{ "triggers": [...], "actions": [...], "conditionOperators": [...] }`
+
+## 2. Inbound Webhook Trigger (B4)
+* `POST /webhooks/:workflowId`
+* Optional header: `x-webhook-secret` (enforced when webhook node configures `config.secret`).
+* Returns `202 Accepted`: `{ "message", "executionId", "workflowId", "status": "running", "triggerType": "webhook", "startedAt" }`
+
+## 3. Execute Workflow (B6)
+* `POST /workflows/:id/execute` (`Authorization: Bearer <jwt_token>`)
+* Body (optional): `{ "triggerType": "manual", "payload": {} }`
+* Creates an `executions` row (`status: "running"`), enqueues the job in BullMQ (`flowforge-workflow-executions`), and returns `202 Accepted`.
+
+## 4. Execution History & Step Logs (B7)
+* `GET /executions` (`Authorization: Bearer <jwt_token>`, optional `?workflowId=<uuid>`)
+* `GET /workflows/:id/executions` (`Authorization: Bearer <jwt_token>`)
+* `GET /executions/:id` (`Authorization: Bearer <jwt_token>`)
+* `GET /executions/:id/steps` (`Authorization: Bearer <jwt_token>`)
+
+## 5. Internal Engine Reporting (B6–B7)
+* Protected by `x-engine-secret: <ENGINE_INTERNAL_SECRET>`.
+* `POST /internal/executions/:id/steps` — Upserts real-time `execution_steps` record (`nodeId`, `status`, `input`, `output`, `error`, `duration`, `retryCount`).
+* `PATCH /internal/executions/:id/complete` — Finalizes `executions` (`status`: `"success" | "failed"`, `output`, `error`, `durationMs`, `completedAt`, optional batch `steps`).

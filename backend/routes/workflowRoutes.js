@@ -8,10 +8,16 @@ const {
   updateWorkflow,
   deleteWorkflow,
 } = require('../controllers/workflowController');
+const {
+  executeWorkflow,
+  listWorkflowExecutions,
+} = require('../controllers/executionController');
 
 router.use(authMiddleware);
 
 router.get('/', listWorkflows);
+router.post('/:id/execute', executeWorkflow);
+router.get('/:id/executions', listWorkflowExecutions);
 router.get('/:id', getWorkflowById);
 router.post('/', createWorkflow);
 router.put('/:id', updateWorkflow);
