@@ -1,4 +1,4 @@
-import { apiRequest, BASE_URL } from "./client";
+import { apiRequest, BASE_URL, getAuthToken } from "./client";
 import type { Execution, ExecutionStep, LiveExecutionEvent } from "./types";
 
 export async function getExecutions(workflowId?: string): Promise<Execution[]> {
@@ -31,9 +31,15 @@ export function subscribeToExecutionEvents(
   }
 
   let closed = false;
-  const source = new EventSource(
+  const token = getAuthToken();
+  const streamUrl = new URL(
     `${BASE_URL}/executions/${encodeURIComponent(executionId)}/stream`,
+    window.location.origin,
   );
+  if (token) {
+    streamUrl.searchParams.set("token", token);
+  }
+  const source = new EventSource(streamUrl.toString());
 
   const handlePayload = (raw: MessageEvent<string>) => {
     if (closed) return;

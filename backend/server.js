@@ -2,6 +2,8 @@ const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
 
+const db = require('./config/db');
+const { ensureSchema } = require('./db/ensureSchema');
 const authRoutes = require('./routes/authRoutes');
 const workflowRoutes = require('./routes/workflowRoutes');
 const executionRoutes = require('./routes/executionRoutes');
@@ -18,8 +20,31 @@ const { handleScheduledTick } = require('./controllers/scheduleController');
 
 const app = express();
 
+function buildCorsOptions() {
+  const rawOrigin = String(process.env.CORS_ORIGIN || '').trim();
+  if (!rawOrigin || rawOrigin === '*') {
+    return undefined;
+  }
+  const allowedOrigins = new Set(
+    rawOrigin
+      .split(',')
+      .map((entry) => entry.trim().replace(/\/+$/, ''))
+      .filter(Boolean)
+  );
+  return {
+    origin(origin, callback) {
+      if (!origin) return callback(null, true);
+      const normalized = origin.replace(/\/+$/, '');
+      if (allowedOrigins.has(normalized)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`Origin '${origin}' not allowed by CORS`));
+    },
+  };
+}
+
 // Middleware
-app.use(cors());
+app.use(cors(buildCorsOptions()));
 app.use(express.json());
 
 // Routes
@@ -35,18 +60,52 @@ app.use('/credentials', credentialRoutes);
 app.use('/api-connector', apiConnectorRoutes);
 app.use('/', registryRoutes);
 
-// Health check route (optional, useful for quick browser verification)
+// Root & UptimeRobot / Render health check endpoints
 app.get('/', (req, res) => {
-  res.json({ message: 'FlowForge Auth API is running' });
+  res.json({ message: 'FlowForge API is running', health: '/health' });
+});
+
+app.get('/health', async (req, res) => {
+  try {
+    await db.query('SELECT 1');
+    return res.status(200).json({
+      ok: true,
+      status: 'healthy',
+      service: 'flowforge-backend',
+      db: 'connected',
+      uptimeSec: Math.round(process.uptime()),
+      timestamp: new Date().toISOString(),
+    });
+  } catch (error) {
+    return res.status(503).json({
+      ok: false,
+      status: 'degraded',
+      service: 'flowforge-backend',
+      db: 'disconnected',
+      error: error instanceof Error ? error.message : 'Database health check failed.',
+      timestamp: new Date().toISOString(),
+    });
+  }
 });
 
 const PORT = process.env.PORT || 5000;
 
 if (require.main === module) {
-  scheduleQueueClient.startScheduleWorker(handleScheduledTick);
   app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
   });
+
+  ensureSchema()
+    .then((result) => {
+      if (result.initialized) {
+        console.log('[backend] PostgreSQL schema verified/initialized');
+      }
+      scheduleQueueClient.startScheduleWorker(handleScheduledTick);
+    })
+    .catch((err) => {
+      console.error('[backend] Schema initialization warning:', err.message);
+      scheduleQueueClient.startScheduleWorker(handleScheduledTick);
+    });
 }
 
 module.exports = app;

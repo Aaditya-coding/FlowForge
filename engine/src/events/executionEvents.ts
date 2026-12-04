@@ -48,9 +48,11 @@ export class RedisPubSubExecutionEventEmitter implements ExecutionEventEmitter {
   private readonly redis: Redis;
 
   constructor(redisUrl = process.env.REDIS_URL || "redis://localhost:6379") {
+    const isTls = String(redisUrl).startsWith("rediss://");
     this.redis = new Redis(redisUrl, {
       lazyConnect: true,
       maxRetriesPerRequest: 2,
+      ...(isTls ? { tls: { rejectUnauthorized: false } } : {}),
     });
     this.redis.on("error", () => {
       // Errors are handled per-publish so telemetry outages do not crash execution runs.
