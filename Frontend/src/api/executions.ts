@@ -1,18 +1,19 @@
-import { getActiveUserId, mockDelay, mockFailure, readUserStorage } from "./client";
-import { executionStore } from "./mock-data";
-import type { Execution } from "./types";
+import { apiRequest } from "./client";
+import type { Execution, ExecutionStep } from "./types";
 
-function loadExecutions(): Execution[] {
-  return readUserStorage<Execution[]>("executions", () =>
-    getActiveUserId() === "usr_demo" ? structuredClone(executionStore) : [],
-  );
-}
-
-export async function getExecutions(): Promise<Execution[]> {
-  return mockDelay(structuredClone(loadExecutions()));
+export async function getExecutions(workflowId?: string): Promise<Execution[]> {
+  if (workflowId && workflowId !== "all") {
+    return apiRequest<Execution[]>(
+      `/workflows/${encodeURIComponent(workflowId)}/executions`,
+    );
+  }
+  return apiRequest<Execution[]>("/executions");
 }
 
 export async function getExecution(id: string): Promise<Execution> {
-  const execution = loadExecutions().find((item) => item.id === id);
-  return execution ? mockDelay(structuredClone(execution)) : mockFailure("Execution not found.");
+  return apiRequest<Execution>(`/executions/${encodeURIComponent(id)}`);
+}
+
+export async function getExecutionSteps(id: string): Promise<ExecutionStep[]> {
+  return apiRequest<ExecutionStep[]>(`/executions/${encodeURIComponent(id)}/steps`);
 }

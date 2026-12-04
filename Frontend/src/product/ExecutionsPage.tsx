@@ -3,7 +3,9 @@ import {
   ArrowRight,
   CalendarClock,
   Check,
+  CheckCircle2,
   CheckSquare,
+  Clock3,
   Copy,
   Download,
   MousePointerClick,
@@ -12,8 +14,9 @@ import {
   Search,
   Webhook,
   X,
+  XCircle,
 } from "lucide-react";
-import { Link, useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { getExecutions } from "../api/executions";
 import { getWorkflows, runWorkflow } from "../api/workflows";
 import type { Execution, ExecutionStatus, Workflow } from "../api/types";
@@ -29,11 +32,15 @@ import {
 import { useApi } from "./useApi";
 
 export function ExecutionsPage() {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const executions = useApi(getExecutions, []);
+  const [workflowId, setWorkflowId] = useState(searchParams.get("workflow") ?? "all");
+  const executions = useApi(
+    () => getExecutions(workflowId === "all" ? undefined : workflowId),
+    [workflowId],
+  );
   const workflows = useApi(getWorkflows, []);
   const [status, setStatus] = useState<ExecutionStatus | "all">("all");
-  const [workflowId, setWorkflowId] = useState(searchParams.get("workflow") ?? "all");
   const [trigger, setTrigger] = useState<"all" | "manual" | "webhook" | "schedule">("all");
   const [dateRange, setDateRange] = useState<"all" | "day" | "week" | "month">("all");
   const [query, setQuery] = useState("");
@@ -76,7 +83,7 @@ export function ExecutionsPage() {
         matchesSearch &&
         (status === "all" || execution.status === status) &&
         (workflowId === "all" || execution.workflowId === workflowId) &&
-        (trigger === "all" || executionTriggerType(workflow) === trigger) &&
+        (trigger === "all" || executionTriggerType(execution, workflow) === trigger) &&
         newestTimestamp - new Date(execution.startedAt).getTime() <= rangeMs
       );
     });
@@ -230,8 +237,8 @@ export function ExecutionsPage() {
         />
       ) : !executions.data?.length ? (
         <EmptyState
-          title="No executions recorded."
-          text="Run a workflow and its complete sample trace will appear here."
+          title="No executions recorded yet."
+          text="Run a workflow from the visual builder or send an inbound webhook to see execution logs here."
           action={
             <Link className="product-button product-button-primary" to="/app/workflows">
               Browse workflows
@@ -264,6 +271,7 @@ export function ExecutionsPage() {
           selected={selected}
           setSelected={setSelected}
           toggleSelected={toggleSelected}
+          openExecution={(executionId) => navigate(`/app/executions/${executionId}`)}
           rerun={rerun}
           copyRunId={copyRunId}
         />
@@ -335,6 +343,7 @@ function ExecutionTable({
   selected,
   setSelected,
   toggleSelected,
+  openExecution,
   rerun,
   copyRunId,
 }: {
@@ -343,6 +352,7 @@ function ExecutionTable({
   selected: string[];
   setSelected: (ids: string[]) => void;
   toggleSelected: (id: string) => void;
+  openExecution: (id: string) => void;
   rerun: (execution: Execution) => Promise<void>;
   copyRunId: (id: string) => Promise<void>;
 }) {
@@ -384,10 +394,11 @@ function ExecutionTable({
             const passed = execution.steps.filter((step) => step.status === "success").length;
             return (
               <tr
-                className={execution.status === "failed" ? "execution-row-failed" : ""}
+                className={`execution-clickable-row ${execution.status === "failed" ? "execution-row-failed" : ""}`}
+                onClick={() => openExecution(execution.id)}
                 key={execution.id}
               >
-                <td>
+                <td onClick={(event) => event.stopPropagation()}>
                   <input
                     type="checkbox"
                     aria-label={`Select ${execution.id}`}
@@ -396,10 +407,23 @@ function ExecutionTable({
                   />
                 </td>
                 <td>
-                  <StatusBadge status={execution.status} />
+                  <span className="execution-status-cell">
+                    {execution.status === "success" ? (
+                      <CheckCircle2 size={14} className="execution-status-ok" aria-hidden="true" />
+                    ) : execution.status === "failed" ? (
+                      <XCircle size={14} className="execution-status-fail" aria-hidden="true" />
+                    ) : (
+                      <Clock3 size={14} className="execution-status-running" aria-hidden="true" />
+                    )}
+                    <StatusBadge status={execution.status} />
+                  </span>
                 </td>
                 <td>
-                  <Link className="execution-run-id" to={`/app/executions/${execution.id}`}>
+                  <Link
+                    className="execution-run-id"
+                    to={`/app/executions/${execution.id}`}
+                    onClick={(event) => event.stopPropagation()}
+                  >
                     {execution.id}
                   </Link>
                 </td>
@@ -407,6 +431,7 @@ function ExecutionTable({
                   <Link
                     className="execution-workflow-link"
                     to={`/app/workflows/${execution.workflowId}`}
+                    onClick={(event) => event.stopPropagation()}
                   >
                     {workflow?.name ?? execution.workflowId}
                     <small>Open builder</small>
@@ -414,8 +439,8 @@ function ExecutionTable({
                 </td>
                 <td>
                   <span className="execution-trigger">
-                    <ExecutionTriggerIcon workflow={workflow} />
-                    {executionTriggerLabel(workflow)}
+                    <ExecutionTriggerIcon execution={execution} workflow={workflow} />
+                    {executionTriggerLabel(execution, workflow)}
                   </span>
                 </td>
                 <td>{formatDate(execution.startedAt)}</td>
@@ -425,7 +450,7 @@ function ExecutionTable({
                     <b>{passed}</b> / {execution.steps.length}
                   </span>
                 </td>
-                <td>
+                <td onClick={(event) => event.stopPropagation()}>
                   <div className="execution-row-actions">
                     <button onClick={() => void rerun(execution)}>
                       <Play size={12} />
@@ -451,20 +476,30 @@ function ExecutionTable({
   );
 }
 
-function executionTriggerType(workflow?: Workflow): "manual" | "webhook" | "schedule" {
-  const trigger = workflow?.trigger.toLowerCase() ?? "";
+function executionTriggerType(
+  execution?: Execution,
+  workflow?: Workflow,
+): "manual" | "webhook" | "schedule" {
+  const trigger = (execution?.triggerType ?? workflow?.trigger ?? "").toLowerCase();
   if (trigger.includes("webhook")) return "webhook";
-  if (trigger.includes("schedule") || trigger.includes("monday")) return "schedule";
+  if (trigger.includes("schedule") || trigger.includes("cron") || trigger.includes("monday"))
+    return "schedule";
   return "manual";
 }
 
-function executionTriggerLabel(workflow?: Workflow) {
-  const type = executionTriggerType(workflow);
+function executionTriggerLabel(execution?: Execution, workflow?: Workflow) {
+  const type = executionTriggerType(execution, workflow);
   return type.charAt(0).toUpperCase() + type.slice(1);
 }
 
-function ExecutionTriggerIcon({ workflow }: { workflow?: Workflow }) {
-  const type = executionTriggerType(workflow);
+function ExecutionTriggerIcon({
+  execution,
+  workflow,
+}: {
+  execution?: Execution;
+  workflow?: Workflow;
+}) {
+  const type = executionTriggerType(execution, workflow);
   const Icon =
     type === "webhook" ? Webhook : type === "schedule" ? CalendarClock : MousePointerClick;
   return <Icon size={12} />;

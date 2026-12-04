@@ -34,13 +34,16 @@ export type Workflow = {
   updatedAt: string;
 };
 
-export type ExecutionStatus = "success" | "failed" | "running" | "retrying";
+export type ExecutionStatus = "success" | "failed" | "running" | "retrying" | "skipped";
 
 export type ExecutionStep = {
+  id?: string;
   nodeId: string;
   status: ExecutionStatus;
   startedAt: string;
+  completedAt?: string | null;
   durationMs: number;
+  duration?: number;
   input: unknown;
   output: unknown;
   error?: string;
@@ -49,11 +52,39 @@ export type ExecutionStep = {
 
 export type Execution = {
   id: string;
+  executionId?: string;
   workflowId: string;
   status: ExecutionStatus;
+  triggerType?: string;
+  triggerPayload?: unknown;
+  output?: unknown;
+  error?: string;
   startedAt: string;
+  completedAt?: string | null;
   durationMs: number;
   steps: ExecutionStep[];
+};
+
+export type RegistryFieldSchema = {
+  type: string;
+  label: string;
+  required?: boolean;
+  enum?: string[];
+  default?: unknown;
+};
+
+export type RegistryEntry = {
+  type: string;
+  nodeType: NodeType;
+  label: string;
+  description: string;
+  configSchema: Record<string, RegistryFieldSchema>;
+};
+
+export type RegistrySnapshot = {
+  triggers: RegistryEntry[];
+  actions: RegistryEntry[];
+  conditionOperators: string[];
 };
 
 export type Template = {
