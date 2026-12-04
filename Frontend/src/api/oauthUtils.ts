@@ -13,3 +13,11 @@ export function parseOAuthCallback(search: string, hash: string): OAuthCallbackP
     error: rawError?.trim() || null,
   };
 }
+
+export function sanitizePostLoginPath(raw: string | null | undefined, fallback = "/app"): string {
+  const candidate = String(raw || "").trim();
+  if (candidate.startsWith("/app") && !candidate.startsWith("//")) {
+    return candidate;
+  }
+  return fallback;
+}
