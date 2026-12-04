@@ -859,7 +859,7 @@ export function WorkflowsPage() {
                 ) : (
                   "the selected workflows"
                 )}{" "}
-                from this sample workspace. This action cannot be undone.
+                from your workspace. This action cannot be undone.
               </p>
             ) : (
               <label>

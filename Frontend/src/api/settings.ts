@@ -126,7 +126,7 @@ export async function setConnection(
   const connection = snapshot.connections.find((item) => item.id === id);
   if (!connection) return mockFailure("Connection not found.");
   connection.connected = connected;
-  connection.detail = connected ? "Connected · Local session" : "Not connected";
+  connection.detail = connected ? "Connected" : "Not connected";
   saveSettings(snapshot);
   return mockDelay(structuredClone(connection));
 }

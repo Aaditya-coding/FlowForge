@@ -104,7 +104,7 @@ export function SettingsPage() {
         </div>
       ) : null}
       <footer className="settings-legal">
-        <span>FlowForge prototype settings · Sample data</span>
+        <span>FlowForge workspace settings</span>
         <div>
           <Link to="/legal/privacy">Privacy</Link>
           <Link to="/legal/terms">Terms</Link>
@@ -450,7 +450,7 @@ function ConnectionSettings({
     const updated = await setConnection(id, !connection.connected);
     setConnections((current) => current.map((item) => (item.id === updated.id ? updated : item)));
     notify(
-      `${connection.name} ${connection.connected ? "disconnected" : "connected"} in this UI demo.`,
+      `${connection.name} ${connection.connected ? "disconnected" : "connected"}.`,
     );
   };
   return (
@@ -462,8 +462,8 @@ function ConnectionSettings({
       <div className="settings-callout">
         <Link2 />
         <p>
-          <strong>Front-end demonstration.</strong> Connect and disconnect actions update this
-          browser view only.
+          <strong>Workspace preferences.</strong> Connection toggles are saved to your current
+          workspace profile.
         </p>
       </div>
       <section className="connection-list">

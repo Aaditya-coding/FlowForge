@@ -4,15 +4,14 @@ import {
   ArrowRight,
   Bot,
   Check,
-  Code2,
   Eye,
   EyeOff,
-  Globe2,
   LayoutPanelTop,
   LoaderCircle,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import { DocumentMetadata } from "./metadata";
+import { OAuthProviders } from "./OAuthProviders";
 import { useAuth } from "./product/AuthContext";
 
 type SignupValues = {
@@ -59,7 +58,6 @@ export default function SignupPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [status, setStatus] = useState<"idle" | "loading" | "success">("idle");
-  const [providerNotice, setProviderNotice] = useState("");
   const timers = useRef<number[]>([]);
   const navigate = useNavigate();
   const { register } = useAuth();
@@ -137,7 +135,9 @@ export default function SignupPage() {
                   <span className="bolt" aria-hidden="true">
                     ϟ
                   </span>
-                  <p>Local prototype session. Accounts and workflows are saved in this browser.</p>
+                  <p>
+                    Create your FlowForge workspace to build, execute, and monitor workflows.
+                  </p>
                 </div>
                 <form noValidate onSubmit={submit} className="auth-form signup-form">
                   <SignupField label="Full name" id="signup-name" error={errors.name}>
@@ -249,7 +249,7 @@ export default function SignupPage() {
                     {status === "loading" ? (
                       <>
                         <LoaderCircle className="contact-spinner" size={16} />
-                        Creating demo…
+                        Creating account…
                       </>
                     ) : (
                       <>
@@ -258,36 +258,7 @@ export default function SignupPage() {
                     )}
                   </button>
                 </form>
-                <div className="auth-divider">
-                  <span>or</span>
-                </div>
-                <div className="provider-buttons">
-                  <button
-                    className="button button-secondary"
-                    type="button"
-                    onClick={() =>
-                      setProviderNotice("Google signup is a UI demo and is not connected.")
-                    }
-                  >
-                    <Globe2 size={16} />
-                    Continue with Google
-                  </button>
-                  <button
-                    className="button button-secondary"
-                    type="button"
-                    onClick={() =>
-                      setProviderNotice("GitHub signup is a UI demo and is not connected.")
-                    }
-                  >
-                    <Code2 size={16} />
-                    Continue with GitHub
-                  </button>
-                </div>
-                {providerNotice && (
-                  <p className="provider-notice" role="status">
-                    {providerNotice}
-                  </p>
-                )}
+                <OAuthProviders returnPath="/signup" redirectTo="/app" />
                 <p className="auth-switch">
                   Already have an account? <Link to="/login">Sign in</Link>
                 </p>
@@ -297,7 +268,7 @@ export default function SignupPage() {
           <div className="auth-micro-links">
             <Link to="/legal/privacy">Privacy</Link>
             <Link to="/legal/terms">Terms</Link>
-            <span>Hackathon prototype</span>
+            <span>FlowForge Workspace</span>
           </div>
         </div>
       </section>
@@ -326,10 +297,10 @@ export default function SignupPage() {
             </Benefit>
           </div>
           <div className="signup-plan-note">
-            <span>Illustrative plans</span>
-            <p>Start with the free prototype experience.</p>
+            <span>Starter workspace</span>
+            <p>Start building and running automated workflows right away.</p>
             <Link to="/pricing">
-              View pricing notes <ArrowRight size={14} />
+              View plan details <ArrowRight size={14} />
             </Link>
           </div>
         </div>

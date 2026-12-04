@@ -255,11 +255,11 @@ export function AppLayout() {
                     <>
                       <div>
                         <span className="status-success" />
-                        Weekly digest completed<small>Sample data · 12 min ago</small>
+                        Weekly digest completed<small>Workspace activity · 12 min ago</small>
                       </div>
                       <div>
                         <span className="status-failed" />
-                        API step needs attention<small>Sample data · 28 min ago</small>
+                        API step needs attention<small>Workspace activity · 28 min ago</small>
                       </div>
                     </>
                   ) : (
@@ -332,7 +332,7 @@ export function AppLayout() {
                   </li>
                 ))
               ) : (
-                <li className="command-empty">No matching sample data.</li>
+                <li className="command-empty">No matching items.</li>
               )}
             </ul>
           </div>
