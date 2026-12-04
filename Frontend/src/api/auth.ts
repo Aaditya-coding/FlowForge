@@ -100,7 +100,7 @@ export async function forgotPassword(email: string): Promise<{ message: string }
   });
 }
 
-export async function getAuthProviders(): Promise<OAuthProvidersStatus> {
+export async function getAuthProviders(): Promise<OAuthProvidersStatus | null> {
   try {
     const data = await apiRequest<{ providers: OAuthProvidersStatus }>("/auth/providers");
     return {
@@ -108,7 +108,7 @@ export async function getAuthProviders(): Promise<OAuthProvidersStatus> {
       github: Boolean(data.providers?.github),
     };
   } catch {
-    return { google: false, github: false };
+    return null;
   }
 }
 

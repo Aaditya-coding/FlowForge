@@ -19,6 +19,7 @@ const { scheduleQueueClient } = require('./config/queue');
 const { handleScheduledTick } = require('./controllers/scheduleController');
 
 const app = express();
+app.set('trust proxy', 1);
 
 function buildCorsOptions() {
   const rawOrigin = String(process.env.CORS_ORIGIN || '').trim();
