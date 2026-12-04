@@ -17,17 +17,19 @@ export function AppPageHeader({
   eyebrow,
   title,
   description,
+  badge,
   action,
 }: {
   eyebrow: string;
   title: string;
   description: string;
+  badge?: string;
   action?: ReactNode;
 }) {
   return (
     <header className="product-page-header">
       <div>
-        <span className="product-sample-label">Sample data</span>
+        {badge && <span className="product-sample-label">{badge}</span>}
         <p>{eyebrow}</p>
         <h1 className="display">{title}</h1>
         <span>{description}</span>
@@ -37,12 +39,12 @@ export function AppPageHeader({
   );
 }
 
-export function LoadingState({ label = "Loading sample data…" }: { label?: string }) {
+export function LoadingState({ label = "Loading…" }: { label?: string }) {
   return (
     <div className="product-state">
       <LoaderCircle className="product-spin" />
       <h2 className="display">{label}</h2>
-      <p>The mock API is preparing this view.</p>
+      <p>Preparing your workspace view.</p>
     </div>
   );
 }

@@ -1,5 +1,7 @@
-import { getActiveUserId, mockDelay, readUserStorage } from "./client";
+import { getActiveUserId, mockDelay } from "./client";
+import { getExecutions } from "./executions";
 import { analyticsSample } from "./mock-data";
+import { getWorkflows } from "./workflows";
 import type { Analytics, Execution, Workflow } from "./types";
 
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -85,7 +87,9 @@ export async function getAnalytics(): Promise<Analytics> {
   if (getActiveUserId() === "usr_demo") {
     return mockDelay(structuredClone(analyticsSample));
   }
-  const workflows = readUserStorage<Workflow[]>("workflows", () => []);
-  const executions = readUserStorage<Execution[]>("executions", () => []);
-  return mockDelay(buildUserAnalytics(workflows, executions));
+  const [workflows, executions] = await Promise.all([
+    getWorkflows().catch(() => [] as Workflow[]),
+    getExecutions().catch(() => [] as Execution[]),
+  ]);
+  return buildUserAnalytics(workflows, executions);
 }

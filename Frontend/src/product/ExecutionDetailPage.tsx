@@ -18,7 +18,7 @@ import {
   Workflow as WorkflowIcon,
 } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router";
-import { getExecution } from "../api/executions";
+import { getExecution, getExecutionSteps } from "../api/executions";
 import { getWorkflow, runWorkflow } from "../api/workflows";
 import type { Execution, ExecutionStatus, ExecutionStep, Node, Workflow } from "../api/types";
 import {
@@ -38,9 +38,13 @@ export function ExecutionDetailPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const resource = useApi<DetailData>(async () => {
-    const execution = await getExecution(id);
-    const workflow = await getWorkflow(execution.workflowId);
-    return { execution, workflow };
+    const [execution, steps] = await Promise.all([getExecution(id), getExecutionSteps(id)]);
+    const hydrated: Execution = {
+      ...execution,
+      steps: steps.length > 0 ? steps : execution.steps,
+    };
+    const workflow = await getWorkflow(hydrated.workflowId);
+    return { execution: hydrated, workflow };
   }, [id]);
   const [displayExecution, setDisplayExecution] = useState<Execution | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState("");
@@ -57,48 +61,26 @@ export function ExecutionDetailPage() {
   }, [resource.data]);
 
   useEffect(() => {
-    if (!displayExecution || displayExecution.status !== "running" || !resource.data) return;
-    const workflowNodes = resource.data.workflow.nodes;
+    if (!displayExecution || displayExecution.status !== "running") return;
+    let active = true;
     const timer = window.setInterval(() => {
-      setDisplayExecution((current) => {
-        if (!current || current.status !== "running") return current;
-        const steps = current.steps.map((step) =>
-          step.status === "running"
-            ? {
-                ...step,
-                status: "success" as const,
-                durationMs: 260 + current.steps.length * 80,
-                output: { ok: true, streamed: true },
-              }
-            : step,
-        );
-        const nextNode = workflowNodes.find(
-          (node) => !steps.some((step) => step.nodeId === node.id),
-        );
-        if (!nextNode) {
-          window.clearInterval(timer);
-          return {
-            ...current,
-            status: "success",
-            durationMs: steps.reduce((total, step) => total + step.durationMs, 0),
-            steps,
-          };
-        }
-        const nextStep: ExecutionStep = {
-          nodeId: nextNode.id,
-          status: "running",
-          startedAt: new Date().toISOString(),
-          durationMs: 0,
-          input: { sample: true, streamed: true },
-          output: null,
-          retryCount: 0,
-        };
-        setSelectedNodeId(nextNode.id);
-        return { ...current, steps: [...steps, nextStep] };
-      });
-    }, 1300);
-    return () => window.clearInterval(timer);
-  }, [displayExecution?.status, resource.data]);
+      void Promise.all([getExecution(displayExecution.id), getExecutionSteps(displayExecution.id)])
+        .then(([freshExecution, freshSteps]) => {
+          if (!active) return;
+          setDisplayExecution({
+            ...freshExecution,
+            steps: freshSteps.length > 0 ? freshSteps : freshExecution.steps,
+          });
+        })
+        .catch(() => {
+          /* Ignore transient polling errors while worker settles. */
+        });
+    }, 600);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
+  }, [displayExecution?.id, displayExecution?.status]);
 
   const selectedStep = displayExecution?.steps.find((step) => step.nodeId === selectedNodeId);
   const selectedNode = resource.data?.workflow.nodes.find((node) => node.id === selectedNodeId);
@@ -132,6 +114,10 @@ export function ExecutionDetailPage() {
     );
 
   const { workflow } = resource.data;
+  const triggerLabel =
+    displayExecution.triggerType
+      ? displayExecution.triggerType.charAt(0).toUpperCase() + displayExecution.triggerType.slice(1)
+      : workflow.trigger;
   return (
     <div className="execution-detail-page">
       <nav className="execution-detail-breadcrumb" aria-label="Breadcrumb">
@@ -141,7 +127,7 @@ export function ExecutionDetailPage() {
       </nav>
       <header className="execution-detail-header">
         <div>
-          <span className="product-sample-label">Sample data</span>
+          <span className="product-sample-label">Execution trace</span>
           <div className="execution-detail-title">
             <h1 className="display">{displayExecution.id}</h1>
             <StatusBadge status={displayExecution.status} />
@@ -168,7 +154,7 @@ export function ExecutionDetailPage() {
             </div>
             <div>
               <dt>Trigger</dt>
-              <dd>{workflow.trigger}</dd>
+              <dd>{triggerLabel}</dd>
             </div>
           </dl>
         </div>

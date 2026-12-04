@@ -1,4 +1,4 @@
-import type { Edge as ApiEdge, Node as ApiNode, Position } from "../api/types";
+import type { Edge as ApiEdge, Node as ApiNode, NodeType, Position } from "../api/types";
 
 export const CANVAS_GRID_SIZE = 20;
 
@@ -110,4 +110,137 @@ export function didEdgeConnectionChange(
     (oldEdge.sourceHandle ?? null) !== (newConnection.sourceHandle ?? null) ||
     (oldEdge.targetHandle ?? null) !== (newConnection.targetHandle ?? null)
   );
+}
+
+export type ConditionOperatorOption = {
+  value:
+    | "equals"
+    | "not_equals"
+    | "greater_than"
+    | "greater_or_equal"
+    | "less_than"
+    | "less_or_equal"
+    | "contains"
+    | "not_contains"
+    | "exists";
+  label: string;
+};
+
+export const CONDITION_OPERATORS: ConditionOperatorOption[] = [
+  { value: "equals", label: "Equals (=)" },
+  { value: "not_equals", label: "Not equals (!=)" },
+  { value: "greater_than", label: "Greater than (>)" },
+  { value: "greater_or_equal", label: "Greater or equal (>=)" },
+  { value: "less_than", label: "Less than (<)" },
+  { value: "less_or_equal", label: "Less or equal (<=)" },
+  { value: "contains", label: "Contains" },
+  { value: "not_contains", label: "Does not contain" },
+  { value: "exists", label: "Exists (non-empty)" },
+];
+
+function formatJsonataLiteral(raw: string, preferNumber = false): string {
+  const trimmed = raw.trim();
+  if (preferNumber && trimmed !== "" && !Number.isNaN(Number(trimmed))) {
+    return trimmed;
+  }
+  if (/^-?\d+(\.\d+)?$/.test(trimmed) && preferNumber) {
+    return trimmed;
+  }
+  const escaped = trimmed.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  return `'${escaped}'`;
+}
+
+/**
+ * Generates a valid JSONata expression string from structured B5 Condition builder fields.
+ */
+export function buildJsonataExpression(
+  field: string,
+  operator: ConditionOperatorOption["value"],
+  value: string,
+): string {
+  const path = field.trim() || "payload.status";
+  switch (operator) {
+    case "exists":
+      return `$exists(${path})`;
+    case "equals":
+      return `${path} = ${formatJsonataLiteral(value, /^-?\d+(\.\d+)?$/.test(value.trim()))}`;
+    case "not_equals":
+      return `${path} != ${formatJsonataLiteral(value, /^-?\d+(\.\d+)?$/.test(value.trim()))}`;
+    case "greater_than":
+      return `${path} > ${formatJsonataLiteral(value, true)}`;
+    case "greater_or_equal":
+      return `${path} >= ${formatJsonataLiteral(value, true)}`;
+    case "less_than":
+      return `${path} < ${formatJsonataLiteral(value, true)}`;
+    case "less_or_equal":
+      return `${path} <= ${formatJsonataLiteral(value, true)}`;
+    case "contains":
+      return `$contains($string(${path}), ${formatJsonataLiteral(value, false)})`;
+    case "not_contains":
+      return `$not($contains($string(${path}), ${formatJsonataLiteral(value, false)}))`;
+  }
+}
+
+export type VariableOption = {
+  path: string;
+  label: string;
+};
+
+/**
+ * Walks upstream edges from a node to suggest output variables for the B5 Condition UI.
+ */
+export function getUpstreamVariableOptions(
+  nodeId: string,
+  nodes: ReadonlyArray<{ id: string; type: NodeType; label: string }>,
+  edges: ReadonlyArray<{ source: string; target: string }>,
+): VariableOption[] {
+  const nodeMap = new Map(nodes.map((node) => [node.id, node]));
+  const ancestors: { id: string; type: NodeType; label: string }[] = [];
+  const visited = new Set<string>([nodeId]);
+  const queue = edges.filter((e) => e.target === nodeId).map((e) => e.source);
+
+  while (queue.length > 0) {
+    const id = queue.shift()!;
+    if (visited.has(id)) continue;
+    visited.add(id);
+    const found = nodeMap.get(id);
+    if (found) ancestors.push(found);
+    for (const edge of edges) {
+      if (edge.target === id && !visited.has(edge.source)) {
+        queue.push(edge.source);
+      }
+    }
+  }
+
+  const options: VariableOption[] = [
+    { path: "payload.status", label: "Trigger payload · status" },
+    { path: "payload.amount", label: "Trigger payload · amount" },
+    { path: "payload.priority", label: "Trigger payload · priority" },
+    { path: "trigger.triggeredBy", label: "Trigger · type" },
+  ];
+
+  for (const ancestor of ancestors) {
+    if (ancestor.type === "api") {
+      options.push({
+        path: `steps.${ancestor.id}.status`,
+        label: `${ancestor.label} · HTTP status`,
+      });
+      options.push({
+        path: `steps.${ancestor.id}.data`,
+        label: `${ancestor.label} · response data`,
+      });
+    } else if (ancestor.type === "trigger") {
+      options.push({
+        path: `steps.${ancestor.id}.triggeredBy`,
+        label: `${ancestor.label} · triggeredBy`,
+      });
+    } else {
+      options.push({
+        path: `steps.${ancestor.id}`,
+        label: `${ancestor.label} · output`,
+      });
+    }
+  }
+
+  return options;
 }

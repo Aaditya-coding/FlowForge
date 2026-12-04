@@ -1,21 +1,8 @@
-import {
-  apiRequest,
-  getActiveUserId,
-  mockDelay,
-  readUserStorage,
-  writeUserStorage,
-} from "./client";
-import { executionStore } from "./mock-data";
+import { apiRequest } from "./client";
 import type { Execution, Workflow } from "./types";
 
 function notifyWorkflowsChanged() {
   window.dispatchEvent(new Event("flowforge:workflows-changed"));
-}
-
-function loadExecutions(): Execution[] {
-  return readUserStorage<Execution[]>("executions", () =>
-    getActiveUserId() === "usr_demo" ? structuredClone(executionStore) : [],
-  );
 }
 
 export async function getWorkflows(): Promise<Workflow[]> {
@@ -60,26 +47,15 @@ export async function deleteWorkflow(id: string): Promise<void> {
   notifyWorkflowsChanged();
 }
 
-export async function runWorkflow(id: string): Promise<Execution> {
-  const workflow = await getWorkflow(id);
-  const execution: Execution = {
-    id: `run_${Date.now()}`,
-    workflowId: workflow.id,
-    status: "running",
-    startedAt: new Date().toISOString(),
-    durationMs: 0,
-    steps: workflow.nodes.slice(0, 1).map((node) => ({
-      nodeId: node.id,
-      status: "running",
-      startedAt: new Date().toISOString(),
-      durationMs: 0,
-      input: { sample: true },
-      output: null,
-      retryCount: 0,
-    })),
-  };
-  const executions = loadExecutions();
-  executions.unshift(execution);
-  writeUserStorage("executions", executions);
-  return mockDelay(structuredClone(execution), 480);
+export async function runWorkflow(
+  id: string,
+  options?: { triggerType?: string; payload?: Record<string, unknown> },
+): Promise<Execution> {
+  return apiRequest<Execution>(`/workflows/${encodeURIComponent(id)}/execute`, {
+    method: "POST",
+    body: JSON.stringify({
+      ...(options?.triggerType ? { triggerType: options.triggerType } : {}),
+      payload: options?.payload ?? {},
+    }),
+  });
 }
