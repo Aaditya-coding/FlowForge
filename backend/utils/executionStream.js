@@ -2,9 +2,11 @@ const Redis = require('ioredis');
 
 const streamDeps = {
   createSubscriber(redisUrl = process.env.REDIS_URL || 'redis://localhost:6379') {
+    const isTls = String(redisUrl).startsWith('rediss://');
     const client = new Redis(redisUrl, {
       lazyConnect: true,
       maxRetriesPerRequest: 2,
+      ...(isTls ? { tls: { rejectUnauthorized: false } } : {}),
       retryStrategy: (times) => (times > 3 ? null : Math.min(times * 250, 1500)),
     });
     client.on('error', () => {

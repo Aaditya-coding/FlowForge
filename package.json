@@ -1,0 +1,13 @@
+{
+  "name": "flowforge-monorepo",
+  "private": true,
+  "version": "1.0.0",
+  "description": "FlowForge visual workflow automation monorepo",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "build:render": "npm install --omit=dev --prefix backend && npm install --include=dev --prefix ai && npm run build --prefix ai && npm install --omit=dev --prefix engine",
+    "start:render": "node scripts/start-render.js"
+  }
+}

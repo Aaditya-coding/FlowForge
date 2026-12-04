@@ -1,0 +1,53 @@
+version: "1"
+
+services:
+  # Combined FlowForge API + Scheduler + Execution Engine Web Service (Free-tier compatible)
+  - type: web
+    name: flowforge-api
+    runtime: node
+    plan: free
+    buildCommand: npm run build:render
+    startCommand: npm run start:render
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DB_SSL
+        value: "true"
+      - key: JWT_EXPIRES_IN
+        value: 7d
+      - key: JWT_SECRET
+        generateValue: true
+      - key: ENGINE_INTERNAL_SECRET
+        generateValue: true
+      - key: CREDENTIALS_ENCRYPTION_KEY
+        generateValue: true
+      - key: CORS_ORIGIN
+        value: "*"
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: DATABASE_URL
+        fromDatabase:
+          name: flowforge-postgres
+          property: connectionString
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: flowforge-redis
+          property: connectionString
+
+  # Redis-compatible Key Value Store for BullMQ queues & SSE Pub/Sub
+  - type: keyvalue
+    name: flowforge-redis
+    plan: free
+    maxmemoryPolicy: noeviction
+    ipAllowList: []
+
+databases:
+  - name: flowforge-postgres
+    databaseName: flowforge_db
+    user: flowforge
+    plan: free
+    postgresMajorVersion: "16"
