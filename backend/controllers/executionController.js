@@ -1,6 +1,11 @@
 const db = require('../config/db');
 const { executionQueueClient } = require('../config/queue');
 const {
+  initSseHeaders,
+  subscribeAndRelayChannel,
+  writeSseFrame,
+} = require('../utils/executionStream');
+const {
   findOwnedWorkflow,
   mapWorkflowRow,
   UUID_REGEX,
@@ -136,7 +141,7 @@ const upsertStepRecord = async (executionId, step) => {
       step.output !== undefined ? JSON.stringify(step.output) : null,
       step.error ?? null,
       Math.max(0, Math.round(Number(step.duration ?? step.durationMs ?? 0))),
-      Math.max(0, Math.round(Number(step.retryCount ?? 0))),
+      Math.max(0, Math.round(Number(step.retryCount ?? step.retry_count ?? 0))),
       step.startedAt ?? null,
       step.completedAt ?? null,
     ]
@@ -234,6 +239,31 @@ const executeWorkflow = async (req, res) => {
   }
 };
 
+const logWebhookEvent = async ({ workflowId, userId, method, statusCode, executionId = null, payload }) => {
+  try {
+    await db.query(
+      `INSERT INTO webhook_events (
+        workflow_id,
+        user_id,
+        method,
+        status_code,
+        execution_id,
+        payload
+      ) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
+      [
+        workflowId,
+        userId,
+        String(method || 'POST').toUpperCase(),
+        statusCode,
+        executionId,
+        JSON.stringify(payload ?? {}),
+      ]
+    );
+  } catch (logError) {
+    console.warn('Webhook event log warning:', logError instanceof Error ? logError.message : logError);
+  }
+};
+
 // POST /webhooks/:workflowId (inbound webhook trigger endpoint)
 const handleInboundWebhook = async (req, res) => {
   try {
@@ -251,7 +281,19 @@ const handleInboundWebhook = async (req, res) => {
     }
 
     const workflowRow = result.rows[0];
+    const triggerPayload =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? req.body
+        : { raw: req.body ?? null };
+
     if (workflowRow.status === 'paused') {
+      await logWebhookEvent({
+        workflowId: workflowRow.id,
+        userId: workflowRow.user_id,
+        method: req.method,
+        statusCode: 409,
+        payload: triggerPayload,
+      });
       return res.status(409).json({ message: 'Workflow is paused and not accepting webhooks.' });
     }
 
@@ -263,6 +305,13 @@ const handleInboundWebhook = async (req, res) => {
           Boolean(node.config && typeof node.config.path === 'string'))
     );
     if (!webhookNode) {
+      await logWebhookEvent({
+        workflowId: workflowRow.id,
+        userId: workflowRow.user_id,
+        method: req.method,
+        statusCode: 400,
+        payload: triggerPayload,
+      });
       return res.status(400).json({ message: 'Workflow does not configure a webhook trigger.' });
     }
 
@@ -270,33 +319,86 @@ const handleInboundWebhook = async (req, res) => {
     if (typeof expectedSecret === 'string' && expectedSecret.length > 0) {
       const providedSecret = req.headers['x-webhook-secret'];
       if (providedSecret !== expectedSecret) {
+        await logWebhookEvent({
+          workflowId: workflowRow.id,
+          userId: workflowRow.user_id,
+          method: req.method,
+          statusCode: 401,
+          payload: triggerPayload,
+        });
         return res.status(401).json({ message: 'Unauthorized: Invalid webhook secret.' });
       }
     }
 
-    const triggerPayload =
-      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
-        ? req.body
-        : { raw: req.body ?? null };
+    try {
+      const execution = await enqueueWorkflowRun(workflowRow, {
+        triggerType: 'webhook',
+        triggerPayload,
+      });
 
-    const execution = await enqueueWorkflowRun(workflowRow, {
-      triggerType: 'webhook',
-      triggerPayload,
-    });
+      await logWebhookEvent({
+        workflowId: workflowRow.id,
+        userId: workflowRow.user_id,
+        method: req.method,
+        statusCode: 202,
+        executionId: execution.id,
+        payload: triggerPayload,
+      });
 
-    return res.status(202).json({
-      message: 'Webhook accepted and workflow queued for execution.',
-      executionId: execution.id,
-      workflowId: execution.workflowId,
-      status: execution.status,
-      triggerType: execution.triggerType,
-      startedAt: execution.startedAt,
-    });
+      return res.status(202).json({
+        message: 'Webhook accepted and workflow queued for execution.',
+        executionId: execution.id,
+        workflowId: execution.workflowId,
+        status: execution.status,
+        triggerType: execution.triggerType,
+        startedAt: execution.startedAt,
+      });
+    } catch (enqueueErr) {
+      await logWebhookEvent({
+        workflowId: workflowRow.id,
+        userId: workflowRow.user_id,
+        method: req.method,
+        statusCode: enqueueErr.statusCode || 500,
+        payload: triggerPayload,
+      });
+      throw enqueueErr;
+    }
   } catch (error) {
     console.error('InboundWebhook error:', error);
     return res
       .status(error.statusCode || 500)
       .json({ message: error.message || 'Server error while handling inbound webhook.' });
+  }
+};
+
+// GET /workflows/:id/webhooks/events (A4 recent inbound webhook event log)
+const listWebhookEvents = async (req, res) => {
+  try {
+    const workflowRow = await findOwnedWorkflow(req.params.id, req.user.id, res);
+    if (!workflowRow) return;
+
+    const result = await db.query(
+      `SELECT id, workflow_id, user_id, method, status_code, execution_id, payload, received_at
+       FROM webhook_events
+       WHERE workflow_id = $1 AND user_id = $2
+       ORDER BY received_at DESC
+       LIMIT 20`,
+      [workflowRow.id, req.user.id]
+    );
+
+    return res.status(200).json(
+      result.rows.map((row) => ({
+        id: row.id,
+        receivedAt: toIsoTimestamp(row.received_at),
+        method: row.method,
+        statusCode: Number(row.status_code),
+        ...(row.execution_id ? { executionId: row.execution_id } : {}),
+        payload: parseJsonValue(row.payload, {}),
+      }))
+    );
+  } catch (error) {
+    console.error('ListWebhookEvents error:', error);
+    return res.status(500).json({ message: 'Server error while listing webhook events.' });
   }
 };
 
@@ -474,13 +576,80 @@ const completeExecution = async (req, res) => {
   }
 };
 
+// GET /executions/:id/stream (A5 real-time SSE relay via Redis Pub/Sub)
+const streamExecutionEvents = async (req, res) => {
+  try {
+    const executionRow = await findOwnedExecution(req.params.id, req.user.id, res);
+    if (!executionRow) return;
+
+    if (executionRow.status === 'success' || executionRow.status === 'failed') {
+      initSseHeaders(res);
+      writeSseFrame(res, 'execution:completed', {
+        event: 'execution:completed',
+        executionId: executionRow.id,
+        workflowId: executionRow.workflow_id,
+        ownerId: String(executionRow.user_id),
+        status: executionRow.status,
+        durationMs: Number(executionRow.duration_ms ?? 0),
+        output: parseJsonValue(executionRow.output, null),
+        ...(executionRow.error ? { error: executionRow.error } : {}),
+        timestamp: toIsoTimestamp(executionRow.completed_at) || new Date().toISOString(),
+      });
+      return res.end();
+    }
+
+    await subscribeAndRelayChannel({
+      req,
+      res,
+      channel: `flowforge:execution:${executionRow.id}`,
+      userId: req.user.id,
+      closeOnComplete: true,
+    });
+  } catch (error) {
+    console.error('StreamExecutionEvents error:', error);
+    if (!res.headersSent) {
+      return res.status(500).json({ message: 'Server error while streaming execution events.' });
+    }
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
+};
+
+// GET /executions/stream (A5 user-wide execution SSE relay)
+const streamUserExecutions = async (req, res) => {
+  try {
+    await subscribeAndRelayChannel({
+      req,
+      res,
+      channel: `flowforge:user:${req.user.id}:executions`,
+      userId: req.user.id,
+      closeOnComplete: false,
+    });
+  } catch (error) {
+    console.error('StreamUserExecutions error:', error);
+    if (!res.headersSent) {
+      return res.status(500).json({ message: 'Server error while streaming user executions.' });
+    }
+    if (!res.writableEnded) {
+      res.end();
+    }
+  }
+};
+
 module.exports = {
   executeWorkflow,
   handleInboundWebhook,
+  listWebhookEvents,
   listExecutions,
   listWorkflowExecutions,
   getExecutionById,
   listExecutionSteps,
+  streamExecutionEvents,
+  streamUserExecutions,
   reportExecutionStep,
   completeExecution,
+  findOwnedExecution,
+  parseJsonValue,
+  toIsoTimestamp,
 };

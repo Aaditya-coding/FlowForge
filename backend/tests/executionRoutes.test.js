@@ -16,11 +16,13 @@ function createInMemoryExecutionDb() {
   const workflows = [];
   const executions = [];
   const steps = [];
+  const webhookEvents = [];
 
   return {
     workflows,
     executions,
     steps,
+    webhookEvents,
     async query(sql, params = []) {
       const normalized = sql.replace(/\s+/g, ' ').trim();
 
@@ -164,6 +166,22 @@ function createInMemoryExecutionDb() {
         return {
           rows: steps.filter((s) => s.execution_id === id).map((s) => ({ ...s })),
         };
+      }
+
+      if (normalized.startsWith('INSERT INTO webhook_events')) {
+        const [workflowId, userId, method, statusCode, executionId, payloadJson] = params;
+        const row = {
+          id: randomUUID(),
+          workflow_id: workflowId,
+          user_id: userId,
+          method,
+          status_code: statusCode,
+          execution_id: executionId,
+          payload: JSON.parse(payloadJson),
+          received_at: new Date(),
+        };
+        webhookEvents.push(row);
+        return { rows: [{ ...row }] };
       }
 
       throw new Error(`Unexpected SQL in execution test: ${normalized}`);

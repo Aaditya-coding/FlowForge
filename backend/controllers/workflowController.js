@@ -1,6 +1,11 @@
 const db = require('../config/db');
 const jsonata = require('jsonata');
 const { CONDITION_OPERATORS } = require('../config/registry');
+const { scheduleQueueClient } = require('../config/queue');
+const {
+  syncWorkflowScheduleOnSave,
+  syncWorkflowScheduleOnStatusChange,
+} = require('./scheduleController');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_STATUSES = new Set(['draft', 'active', 'paused']);
@@ -59,8 +64,105 @@ const findOwnedWorkflow = async (id, userId, res) => {
  */
 const isPlainObject = (value) => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
+const VALID_COMBINATORS = new Set(['and', 'or']);
+const VALID_BACKOFF_STRATEGIES = new Set(['exponential', 'fixed', 'none']);
+
+const validateSingleConditionRule = (rule, nodeId, { requireCondition = false } = {}) => {
+  if (!isPlainObject(rule)) {
+    return { error: `Condition rule on node '${nodeId}' must be an object.` };
+  }
+
+  const hasOperator = rule.operator !== undefined;
+  const hasField = rule.field !== undefined;
+
+  if (hasOperator) {
+    if (typeof rule.operator !== 'string' || !VALID_CONDITION_OPERATORS.has(rule.operator)) {
+      return {
+        error: `Condition node '${nodeId}' uses unsupported operator '${rule.operator}'.`,
+      };
+    }
+  }
+
+  if (hasField && (typeof rule.field !== 'string' || rule.field.trim().length === 0)) {
+    return {
+      error: `Condition node '${nodeId}' requires a non-empty variable field path.`,
+    };
+  }
+
+  if (hasOperator && !hasField) {
+    return {
+      error: `Condition node '${nodeId}' requires a variable field when an operator is selected.`,
+    };
+  }
+
+  let hasNonEmptyExpression = false;
+  if (rule.expression !== undefined) {
+    if (typeof rule.expression !== 'string') {
+      return { error: `Condition expression on node '${nodeId}' must be a string.` };
+    }
+    const trimmed = rule.expression.trim();
+    if (!trimmed) {
+      if (!hasField || !hasOperator) {
+        return {
+          error: `Condition node '${nodeId}' must include a non-empty expression or structured rule.`,
+        };
+      }
+      return { valid: true };
+    }
+    try {
+      jsonata(trimmed);
+      hasNonEmptyExpression = true;
+    } catch (err) {
+      return {
+        error: `Invalid condition syntax on node '${nodeId}': ${
+          err instanceof Error ? err.message : 'Syntax error'
+        }`,
+      };
+    }
+  }
+
+  if (requireCondition && !hasField && !hasNonEmptyExpression) {
+    return {
+      error: `Condition rule on node '${nodeId}' must specify a field or expression.`,
+    };
+  }
+
+  return { valid: true };
+};
+
+const validateConditionRuleGroup = (group, nodeId, depth = 0) => {
+  if (depth > 10) {
+    return { error: `Condition ruleGroup on node '${nodeId}' exceeds maximum nesting depth.` };
+  }
+  if (!isPlainObject(group)) {
+    return { error: `Condition ruleGroup on node '${nodeId}' must be an object.` };
+  }
+  if (typeof group.combinator !== 'string' || !VALID_COMBINATORS.has(group.combinator)) {
+    return {
+      error: `Condition ruleGroup on node '${nodeId}' must specify combinator 'and' or 'or'.`,
+    };
+  }
+  if (!Array.isArray(group.rules) || group.rules.length === 0) {
+    return {
+      error: `Condition ruleGroup on node '${nodeId}' must contain a non-empty rules array.`,
+    };
+  }
+
+  for (const item of group.rules) {
+    if (isPlainObject(item) && ('combinator' in item || Array.isArray(item.rules))) {
+      const nested = validateConditionRuleGroup(item, nodeId, depth + 1);
+      if (nested.error) return nested;
+    } else {
+      const ruleResult = validateSingleConditionRule(item, nodeId, { requireCondition: true });
+      if (ruleResult.error) return ruleResult;
+    }
+  }
+
+  return { valid: true };
+};
+
 /**
- * Validates B5 condition node syntax (structured rules and JSONata expression) on save.
+ * Validates B5 and A2 condition node syntax (structured rules, nested ruleGroups, switch/case routes, and JSONata).
  */
 const validateConditionNodeConfig = (node) => {
   if (node.type !== 'condition') return { valid: true };
@@ -70,51 +172,112 @@ const validateConditionNodeConfig = (node) => {
     return { valid: true };
   }
 
-  const hasOperator = config.operator !== undefined;
-  const hasField = config.field !== undefined;
-
-  if (hasOperator) {
-    if (typeof config.operator !== 'string' || !VALID_CONDITION_OPERATORS.has(config.operator)) {
+  if (config.mode === 'switch' || (config.cases !== undefined && config.cases !== null)) {
+    if (!Array.isArray(config.cases) || config.cases.length === 0) {
       return {
-        error: `Condition node '${node.id}' uses unsupported operator '${config.operator}'.`,
+        error: `Switch condition node '${node.id}' must define a non-empty cases array.`,
       };
     }
-  }
-
-  if (hasField && (typeof config.field !== 'string' || config.field.trim().length === 0)) {
-    return {
-      error: `Condition node '${node.id}' requires a non-empty variable field path.`,
-    };
-  }
-
-  if (hasOperator && !hasField) {
-    return {
-      error: `Condition node '${node.id}' requires a variable field when an operator is selected.`,
-    };
-  }
-
-  if (config.expression !== undefined) {
-    if (typeof config.expression !== 'string') {
-      return { error: `Condition expression on node '${node.id}' must be a string.` };
+    if (
+      config.defaultHandle !== undefined &&
+      (typeof config.defaultHandle !== 'string' || config.defaultHandle.trim().length === 0)
+    ) {
+      return {
+        error: `Switch condition node '${node.id}' defaultHandle must be a non-empty string.`,
+      };
     }
-    const trimmed = config.expression.trim();
-    if (!trimmed) {
-      if (!hasField || !hasOperator) {
+
+    for (const candidate of config.cases) {
+      if (!isPlainObject(candidate)) {
+        return { error: `Each switch case on node '${node.id}' must be an object.` };
+      }
+      const handle = candidate.handle ?? candidate.id ?? candidate.label;
+      if (typeof handle !== 'string' || handle.trim().length === 0) {
         return {
-          error: `Condition node '${node.id}' must include a non-empty expression or structured rule.`,
+          error: `Each switch case on node '${node.id}' must specify a non-empty handle, id, or label.`,
         };
       }
-      return { valid: true };
+      if (candidate.handle !== undefined && (typeof candidate.handle !== 'string' || !candidate.handle.trim())) {
+        return {
+          error: `Switch case handle on node '${node.id}' must be a non-empty string.`,
+        };
+      }
+
+      if (candidate.ruleGroup !== undefined) {
+        const groupRes = validateConditionRuleGroup(candidate.ruleGroup, node.id);
+        if (groupRes.error) return groupRes;
+      } else if (candidate.rules !== undefined) {
+        const groupRes = validateConditionRuleGroup(
+          { combinator: candidate.combinator ?? 'and', rules: candidate.rules },
+          node.id
+        );
+        if (groupRes.error) return groupRes;
+      } else {
+        const ruleRes = validateSingleConditionRule(candidate, node.id, { requireCondition: true });
+        if (ruleRes.error) return ruleRes;
+      }
     }
-    try {
-      jsonata(trimmed);
-    } catch (err) {
-      return {
-        error: `Invalid condition syntax on node '${node.id}': ${
-          err instanceof Error ? err.message : 'Syntax error'
-        }`,
-      };
+
+    return { valid: true };
+  }
+
+  if (config.mode === 'group' || (config.ruleGroup !== undefined && config.ruleGroup !== null)) {
+    const groupRes = validateConditionRuleGroup(config.ruleGroup, node.id);
+    if (groupRes.error) return groupRes;
+    if (config.expression !== undefined && typeof config.expression === 'string' && config.expression.trim()) {
+      try {
+        jsonata(config.expression.trim());
+      } catch (err) {
+        return {
+          error: `Invalid condition syntax on node '${node.id}': ${
+            err instanceof Error ? err.message : 'Syntax error'
+          }`,
+        };
+      }
     }
+    return { valid: true };
+  }
+
+  return validateSingleConditionRule(config, node.id);
+};
+
+/**
+ * Validates optional A6 per-node retry policy fields while preserving all config attributes.
+ */
+const validateNodeRetryConfig = (node) => {
+  const config = isPlainObject(node.config) ? node.config : null;
+  if (!config) return { valid: true };
+
+  if (config.retryOnFailure !== undefined && typeof config.retryOnFailure !== 'boolean') {
+    return { error: `Node '${node.id}' retryOnFailure must be a boolean.` };
+  }
+  if (
+    config.maxRetries !== undefined &&
+    (typeof config.maxRetries !== 'number' || !Number.isFinite(config.maxRetries) || config.maxRetries < 0)
+  ) {
+    return { error: `Node '${node.id}' maxRetries must be a non-negative number.` };
+  }
+  if (
+    config.retryDelayMs !== undefined &&
+    (typeof config.retryDelayMs !== 'number' || !Number.isFinite(config.retryDelayMs) || config.retryDelayMs < 0)
+  ) {
+    return { error: `Node '${node.id}' retryDelayMs must be a non-negative number.` };
+  }
+  if (
+    config.backoffStrategy !== undefined &&
+    (typeof config.backoffStrategy !== 'string' ||
+      !VALID_BACKOFF_STRATEGIES.has(config.backoffStrategy.toLowerCase()))
+  ) {
+    return {
+      error: `Node '${node.id}' backoffStrategy must be 'exponential', 'fixed', or 'none'.`,
+    };
+  }
+  if (
+    config.retryOnErrors !== undefined &&
+    typeof config.retryOnErrors !== 'string' &&
+    !Array.isArray(config.retryOnErrors)
+  ) {
+    return { error: `Node '${node.id}' retryOnErrors must be a string or string array.` };
   }
 
   return { valid: true };
@@ -149,6 +312,11 @@ const validateNodesLayout = (nodes) => {
     const conditionValidation = validateConditionNodeConfig(node);
     if (conditionValidation.error) {
       return { error: conditionValidation.error };
+    }
+
+    const retryValidation = validateNodeRetryConfig(node);
+    if (retryValidation.error) {
+      return { error: retryValidation.error };
     }
 
     sanitizedNodes.push({
@@ -335,7 +503,10 @@ const createWorkflow = async (req, res) => {
       ]
     );
 
-    return res.status(201).json(mapWorkflowRow(result.rows[0]));
+    const savedRow = result.rows[0];
+    await syncWorkflowScheduleOnSave(savedRow);
+
+    return res.status(201).json(mapWorkflowRow(savedRow));
   } catch (error) {
     console.error('CreateWorkflow error:', error);
     return res.status(500).json({ message: 'Server error while creating workflow.' });
@@ -380,18 +551,98 @@ const updateWorkflow = async (req, res) => {
       ]
     );
 
-    return res.status(200).json(mapWorkflowRow(result.rows[0]));
+    const updatedRow = result.rows[0];
+    await syncWorkflowScheduleOnSave(updatedRow);
+
+    return res.status(200).json(mapWorkflowRow(updatedRow));
   } catch (error) {
     console.error('UpdateWorkflow error:', error);
     return res.status(500).json({ message: 'Server error while updating workflow.' });
   }
 };
 
-// 5. Delete an existing workflow owned by the authenticated user
+// 5. Update workflow status (A8: active / paused / draft) and sync BullMQ schedule
+const updateWorkflowStatus = async (req, res) => {
+  try {
+    const existing = await findOwnedWorkflow(req.params.id, req.user.id, res);
+    if (!existing) return;
+
+    const { status } = req.body || {};
+    if (typeof status !== 'string' || !VALID_STATUSES.has(status)) {
+      return res.status(400).json({ message: "Status must be one of 'draft', 'active', or 'paused'." });
+    }
+
+    const result = await db.query(
+      `UPDATE workflows
+       SET status = $1,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = $2 AND user_id = $3
+       RETURNING ${WORKFLOW_COLUMNS}`,
+      [status, existing.id, req.user.id]
+    );
+
+    const updatedRow = result.rows[0];
+    await syncWorkflowScheduleOnStatusChange(updatedRow);
+
+    return res.status(200).json(mapWorkflowRow(updatedRow));
+  } catch (error) {
+    console.error('UpdateWorkflowStatus error:', error);
+    return res.status(500).json({ message: 'Server error while updating workflow status.' });
+  }
+};
+
+// 6. Deep-clone an owned workflow into a fresh draft with zero execution history (A8)
+const duplicateWorkflow = async (req, res) => {
+  try {
+    const existing = await findOwnedWorkflow(req.params.id, req.user.id, res);
+    if (!existing) return;
+
+    const clonedNodes = JSON.parse(
+      JSON.stringify(Array.isArray(existing.nodes) ? existing.nodes : [])
+    );
+    const clonedEdges = JSON.parse(
+      JSON.stringify(Array.isArray(existing.edges) ? existing.edges : [])
+    );
+
+    const result = await db.query(
+      `INSERT INTO workflows (
+        user_id,
+        name,
+        description,
+        status,
+        trigger_type,
+        schedule,
+        error_handling,
+        nodes,
+        edges
+      ) VALUES ($1, $2, $3, 'draft', $4, $5, $6, $7::jsonb, $8::jsonb)
+      RETURNING ${WORKFLOW_COLUMNS}`,
+      [
+        req.user.id,
+        `${existing.name} copy`,
+        existing.description ?? '',
+        existing.trigger_type ?? 'Manual trigger',
+        existing.schedule ?? 'Trigger controlled',
+        existing.error_handling ?? 'Stop and notify',
+        JSON.stringify(clonedNodes),
+        JSON.stringify(clonedEdges),
+      ]
+    );
+
+    return res.status(201).json(mapWorkflowRow(result.rows[0]));
+  } catch (error) {
+    console.error('DuplicateWorkflow error:', error);
+    return res.status(500).json({ message: 'Server error while duplicating workflow.' });
+  }
+};
+
+// 7. Delete an existing workflow owned by the authenticated user (A8)
 const deleteWorkflow = async (req, res) => {
   try {
     const existing = await findOwnedWorkflow(req.params.id, req.user.id, res);
     if (!existing) return;
+
+    await scheduleQueueClient.removeWorkflowSchedule(existing.id);
 
     await db.query('DELETE FROM workflows WHERE id = $1 AND user_id = $2', [
       existing.id,
@@ -410,6 +661,8 @@ module.exports = {
   getWorkflowById,
   createWorkflow,
   updateWorkflow,
+  updateWorkflowStatus,
+  duplicateWorkflow,
   deleteWorkflow,
   findOwnedWorkflow,
   mapWorkflowRow,
