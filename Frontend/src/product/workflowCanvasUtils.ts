@@ -244,3 +244,35 @@ export function getUpstreamVariableOptions(
 
   return options;
 }
+
+/**
+ * Normalizes arbitrary workflow canvas node coordinates into a 1000x210 mini-canvas viewport.
+ */
+export function computeMiniCanvasPositions(
+  nodes: ReadonlyArray<{ id: string; position: { x: number; y: number } }>,
+): Map<string, { x: number; y: number }> {
+  if (nodes.length === 0) return new Map();
+
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+
+  for (const node of nodes) {
+    if (node.position.x < minX) minX = node.position.x;
+    if (node.position.x > maxX) maxX = node.position.x;
+    if (node.position.y < minY) minY = node.position.y;
+    if (node.position.y > maxY) maxY = node.position.y;
+  }
+
+  const spanX = maxX - minX;
+  const spanY = maxY - minY;
+
+  return new Map(
+    nodes.map((node) => {
+      const x = spanX > 0 ? 110 + ((node.position.x - minX) / spanX) * 780 : 500;
+      const y = spanY > 0 ? 44 + ((node.position.y - minY) / spanY) * 122 : 105;
+      return [node.id, { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 }];
+    }),
+  );
+}

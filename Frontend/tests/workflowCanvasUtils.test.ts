@@ -133,6 +133,7 @@ test("didEdgeConnectionChange detects node and handle updates accurately", () =>
 
 import {
   buildJsonataExpression,
+  computeMiniCanvasPositions,
   getUpstreamVariableOptions,
 } from "../src/product/workflowCanvasUtils.ts";
 
@@ -164,4 +165,24 @@ test("getUpstreamVariableOptions suggests variables from upstream nodes", () => 
   assert.ok(options.some((o) => o.path === "steps.a1.status"));
   assert.ok(options.some((o) => o.path === "steps.a1.data"));
   assert.ok(!options.some((o) => o.path.includes("s1")));
+});
+
+test("computeMiniCanvasPositions keeps negative and wide coordinates within mini-canvas bounds", () => {
+  const positions = computeMiniCanvasPositions([
+    { id: "n1", position: { x: -400, y: -240 } },
+    { id: "n2", position: { x: 480, y: 360 } },
+    { id: "n3", position: { x: 40, y: 60 } },
+  ]);
+
+  for (const pos of positions.values()) {
+    assert.ok(pos.x >= 110 && pos.x <= 890, `x out of bounds: ${pos.x}`);
+    assert.ok(pos.y >= 44 && pos.y <= 166, `y out of bounds: ${pos.y}`);
+  }
+  assert.deepEqual(positions.get("n1"), { x: 110, y: 44 });
+  assert.deepEqual(positions.get("n2"), { x: 890, y: 166 });
+  assert.deepEqual(positions.get("n3"), { x: 500, y: 105 });
+
+  const single = computeMiniCanvasPositions([{ id: "only", position: { x: -999, y: 999 } }]);
+  assert.deepEqual(single.get("only"), { x: 500, y: 105 });
+  assert.equal(computeMiniCanvasPositions([]).size, 0);
 });

@@ -30,6 +30,7 @@ import {
   StatusBadge,
 } from "./components";
 import { useApi } from "./useApi";
+import { computeMiniCanvasPositions } from "./workflowCanvasUtils";
 
 type DetailData = { execution: Execution; workflow: Workflow };
 type DetailTab = "input" | "output" | "error" | "logs";
@@ -290,16 +291,7 @@ function ExecutionMiniCanvas({
   execution: Execution;
 }) {
   const positions = useMemo(
-    () =>
-      new Map(
-        workflow.nodes.map((node) => {
-          const x =
-            85 +
-            (node.position.x / Math.max(...workflow.nodes.map((item) => item.position.x), 1)) * 790;
-          const y = 42 + ((node.position.y - 60) / 200) * 100;
-          return [node.id, { x, y }];
-        }),
-      ),
+    () => computeMiniCanvasPositions(workflow.nodes),
     [workflow.nodes],
   );
   return (
@@ -314,15 +306,16 @@ function ExecutionMiniCanvas({
         </Link>
       </header>
       <div>
-        <svg viewBox="0 0 1000 210" aria-hidden="true">
+        <svg viewBox="0 0 1000 210" preserveAspectRatio="none" aria-hidden="true">
           {workflow.edges.map((edge) => {
             const source = positions.get(edge.source);
             const target = positions.get(edge.target);
             if (!source || !target) return null;
+            const midX = (source.x + target.x) / 2;
             return (
               <path
                 key={edge.id}
-                d={`M ${source.x + 62} ${source.y + 26} C ${source.x + 115} ${source.y + 26}, ${target.x - 40} ${target.y + 26}, ${target.x} ${target.y + 26}`}
+                d={`M ${source.x} ${source.y} C ${midX} ${source.y}, ${midX} ${target.y}, ${target.x} ${target.y}`}
               />
             );
           })}
