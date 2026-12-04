@@ -1,0 +1,45 @@
+export {
+  canAccessWorkflow,
+  canUseTool,
+  createDefaultUserAgentScope,
+  UserAgentScopeSchema,
+  type UserAgentScope,
+} from './auth/agentPermissions.js';
+export {
+  aiConfig,
+  checkGeminiHealth,
+  getGeminiClient,
+  type AIConfig,
+  type GeminiHealthResult,
+} from './config/geminiClient.js';
+export {
+  recommendTemplatesForUser,
+  scoreTemplatesFromHistory,
+  TemplateCandidateSchema,
+  TemplateRecommendationSchema,
+  UserHistoryExecutionSchema,
+  UserHistoryWorkflowSchema,
+  type RecommendTemplatesInput,
+  type TemplateCandidate,
+  type TemplateRecommendation,
+  type UserHistoryExecution,
+  type UserHistoryWorkflow,
+} from './recommendations/templateRecommender.js';
+export {
+  AgentNodeConfigSchema,
+  NODE_TYPES,
+  NodePositionSchema,
+  NodeTypeSchema,
+  PALETTE_TYPES,
+  PaletteTypeSchema,
+  validateWorkflowGraph,
+  WorkflowEdgeSchema,
+  WorkflowGraphSchema,
+  WorkflowNodeSchema,
+  type AgentNodeConfig,
+  type NodeType,
+  type PaletteType,
+  type WorkflowEdge,
+  type WorkflowGraph,
+  type WorkflowNode,
+} from './schemas/workflowGraphSchema.js';

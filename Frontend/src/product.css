@@ -7550,3 +7550,286 @@
     flex-direction: column-reverse;
   }
 }
+
+/* --- A1-A8 Advanced Inspectors, Switch Handles, Live Badges, and Template Picks --- */
+.inspector-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--sand-deep);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bg) 55%, var(--card));
+}
+
+.inspector-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--dark);
+}
+
+.inspector-subhead button,
+.inspector-small-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--sand-deep);
+  background: var(--card);
+  color: var(--dark);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.inspector-subhead select {
+  width: auto;
+  min-width: 110px;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.inspector-kv-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.inspector-kv-row button,
+.inspector-rule-row button,
+.inspector-switch-case-head button {
+  padding: 6px;
+  border-radius: 7px;
+  border: 1px solid var(--sand-deep);
+  background: var(--card);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.inspector-icon-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.inspector-test-preview {
+  border: 1px solid var(--sand-deep);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--canvas-bg);
+}
+
+.inspector-test-preview.ok {
+  border-color: color-mix(in srgb, var(--success) 55%, var(--sand-deep));
+}
+
+.inspector-test-preview.error {
+  border-color: color-mix(in srgb, var(--error) 55%, var(--sand-deep));
+}
+
+.inspector-test-preview > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 10px;
+  font-size: 11px;
+  border-bottom: 1px solid var(--sand-deep);
+  background: var(--card);
+}
+
+.inspector-test-preview pre {
+  margin: 0;
+  padding: 9px 10px;
+  max-height: 150px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.inspector-rule-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px;
+  border: 1px solid var(--sand-deep);
+  border-left: 3px solid var(--accent);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+.inspector-rule-group.depth-1 {
+  border-left-color: #d97706;
+}
+
+.inspector-rule-group.depth-2 {
+  border-left-color: #2563eb;
+}
+
+.inspector-rule-actions {
+  display: flex;
+  gap: 5px;
+}
+
+.inspector-rule-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  gap: 5px;
+  align-items: center;
+}
+
+.inspector-switch-case {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--sand-deep);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+.inspector-switch-case-head {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.inspector-remove-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--error);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.inspector-error-hint {
+  color: var(--error) !important;
+}
+
+.inspector-next-runs,
+.inspector-webhook-events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.inspector-next-runs li,
+.inspector-webhook-events li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  padding: 5px 8px;
+  border-radius: 7px;
+  background: var(--card);
+  border: 1px solid color-mix(in srgb, var(--sand-deep) 65%, transparent);
+}
+
+.node-live-badge {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--sand-deep) 35%, var(--card));
+  color: var(--dark);
+}
+
+.node-live-badge.status-success {
+  background: color-mix(in srgb, var(--success) 18%, transparent);
+  color: var(--success);
+}
+
+.node-live-badge.status-failed {
+  background: color-mix(in srgb, var(--error) 18%, transparent);
+  color: var(--error);
+}
+
+.node-live-badge.status-running,
+.node-live-badge.status-retrying {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
+.condition-handles.switch-handles {
+  gap: 6px;
+}
+
+.template-recommendations {
+  margin-bottom: 22px;
+  padding: 15px 16px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--sand-deep));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--accent) 6%, var(--card));
+}
+
+.template-recommendations > header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 11px;
+  color: var(--dark);
+}
+
+.template-recommendations > header small {
+  color: var(--muted);
+  margin-left: auto;
+  font-size: 12px;
+}
+
+.template-recommendations > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 10px;
+}
+
+.template-recommendations button {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: 11px;
+  border: 1px solid var(--sand-deep);
+  background: var(--card);
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.template-recommendations button:hover {
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.template-recommendations button > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+}
+
+.template-recommendations button > div small {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.template-recommendations button > span {
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.4;
+}
