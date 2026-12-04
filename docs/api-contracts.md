@@ -348,3 +348,55 @@ Any subset or full set of workflow fields (`name`, `description`, `status`, `tri
 * Protected by `x-engine-secret: <ENGINE_INTERNAL_SECRET>`.
 * `POST /internal/executions/:id/steps` — Upserts real-time `execution_steps` record (`nodeId`, `status`, `input`, `output`, `error`, `duration`, `retryCount`).
 * `PATCH /internal/executions/:id/complete` — Finalizes `executions` (`status`: `"success" | "failed"`, `output`, `error`, `durationMs`, `completedAt`, optional batch `steps`).
+
+
+---
+
+# FlowForge API Contracts — A-Series Capabilities (A1–A8)
+
+## 1. Credentials Vault & HTTP Connector (A1)
+* `GET /credentials` (`Authorization: Bearer <jwt_token>`) — Lists owned credentials (`id`, `userId`, `name`, `authType`, `hasSecret`, `createdAt`). Plaintext secrets and `encrypted_payload` are never returned.
+* `GET /credentials/:id` (`Authorization: Bearer <jwt_token>`) — Returns metadata for a single owned credential.
+* `POST /credentials` (`Authorization: Bearer <jwt_token>`) — Encrypts secret payload with AES-256-GCM (`bearer`, `api_key`, `basic`) and returns `201` credential metadata.
+* `PUT /credentials/:id` (`Authorization: Bearer <jwt_token>`) — Updates and re-encrypts an owned credential.
+* `DELETE /credentials/:id` (`Authorization: Bearer <jwt_token>`) — Deletes an owned credential (`200 { "message" }`).
+* `POST /api-connector/test` (`Authorization: Bearer <jwt_token>`) — Executes outbound HTTP test server-side with SSRF validation, timeout clamping (500–30000ms), per-user rate limiting, and optional `credentialId` or inline `auth`. Returns `{ "ok", "status", "durationMs", "data", "viaConnector": true, "error"? }`.
+* `POST /internal/http-connector/execute` (`x-engine-secret: <ENGINE_INTERNAL_SECRET>`) — Runtime proxy called by Engine's `actionExecutor.ts`; resolves `credentialId` or inline `auth`, enforces SSRF/timeout guards, and returns `{ "status", "ok", "headers", "data", "viaConnector": true }`.
+
+## 2. Complex Condition Validation (A2)
+* `POST /workflows` & `PUT /workflows/:id` validate condition node configs (`validateConditionNodeConfig`) for:
+  * Simple rules (`field`, `operator`, `value`, `expression`)
+  * Nested AND/OR rule groups (`config.ruleGroup`: `{ "combinator": "and" | "or", "rules": [...] }`)
+  * Multi-branch Switch/Case routing (`config.mode === "switch"`, `config.cases[]`, `config.defaultHandle`)
+  * Multi-branch edge `sourceHandle`, `targetHandle`, and `condition` metadata.
+
+## 3. Cron Schedules (A3)
+* Saving a workflow with a schedule trigger node (`config.cron`, `config.timezone`, `config.enabled`) automatically syncs the `schedules` table and BullMQ repeatable job (`{ repeat: { pattern: cron, tz: timezone } }`), computing `next_run_at` and firing `triggerType: "scheduled"` executions when workflow `status === "active"`.
+* `GET /schedules` (`Authorization: Bearer <jwt_token>`) — Lists user schedules.
+* `GET /workflows/:id/schedule` (`Authorization: Bearer <jwt_token>`) — Returns schedule for owned workflow.
+* `PUT /workflows/:id/schedule` & `POST /workflows/:id/schedule` (`Authorization: Bearer <jwt_token>`) — Creates/updates `{ "cron", "timezone", "enabled" }` and syncs BullMQ repeatable job.
+* `DELETE /workflows/:id/schedule` (`Authorization: Bearer <jwt_token>`) — Removes schedule and BullMQ repeatable job.
+* `PATCH /schedules/:id` & `DELETE /schedules/:id` (`Authorization: Bearer <jwt_token>`) — Updates or removes an owned schedule by ID.
+
+## 4. Webhook Event Logging (A4)
+* `POST /webhooks/:workflowId` & `GET /webhooks/:workflowId` — Logs every inbound call into `webhook_events` (`method`, `status_code`, `execution_id`, `payload`, `received_at`) and enqueues execution when active/draft and secret matches.
+* `GET /workflows/:id/webhooks/events` (`Authorization: Bearer <jwt_token>`) — Returns the 20 most recent `WebhookEventRecord` entries (`[{ "id", "receivedAt", "method", "statusCode", "executionId"?, "payload" }]`).
+
+## 5. Real-Time Execution SSE Stream (A5)
+* `GET /executions/:id/stream` (`Authorization: Bearer <jwt_token>` or `?token=<jwt_token>`) — Subscribes to Redis Pub/Sub channel `flowforge:execution:${executionId}` and relays authorized JSON events (`node:started`, `node:completed`, `node:failed`, `node:retrying`, `node:skipped`, `execution:completed`) as `text/event-stream` (`event: <name>\ndata: <json>\n\n`).
+* `GET /executions/stream` (`Authorization: Bearer <jwt_token>` or `?token=<jwt_token>`) — Relays user-scoped events from `flowforge:user:${ownerId}:executions`.
+
+## 6. Per-Node Retry Configuration & Tracking (A6)
+* `workflows.nodes` preserves per-node retry fields (`retryOnFailure`, `maxRetries`, `backoffStrategy`, `retryDelayMs`, `retryOnErrors`).
+* `POST /internal/executions/:id/steps` persists `retry_count` updates sent by Engine when `status === "retrying"` as well as final `success`/`failed` states.
+
+## 7. Templates & AI Recommendations (A7)
+* `GET /templates` (`Authorization: Bearer <jwt_token>`) — Returns public seeded starter templates and user custom templates (`Template[]`).
+* `POST /templates` (`Authorization: Bearer <jwt_token>`) — Saves a custom template (`201 Template`).
+* `POST /templates/:id/clone` (`Authorization: Bearer <jwt_token>`) — Clones `template.definition` (or `steps`) into a new `draft` workflow (`201 Workflow`).
+* `GET /templates/recommended` (`Authorization: Bearer <jwt_token>`) — Fetches user workflows, recent executions, and accessible templates, and calls `@flowforge/ai`'s `recommendTemplatesForUser` (`[{ "templateId", "name", "score", "reason", "source" }]`).
+
+## 8. Workflow Lifecycle Management (A8)
+* `PATCH /workflows/:id/status` (`Authorization: Bearer <jwt_token>`) — Body `{ "status": "active" | "paused" | "draft" }`; updates DB status and pauses/resumes any BullMQ repeatable schedule.
+* `POST /workflows/:id/duplicate` (`Authorization: Bearer <jwt_token>`) — Deep-clones owned workflow (`name + " copy"`, `status: "draft"`, new UUID) with zero execution history (`201 Workflow`).
+* `DELETE /workflows/:id` (`Authorization: Bearer <jwt_token>`) — Removes any BullMQ repeatable cron jobs and cascade-deletes executions, steps, schedules, and webhook events (`200 { "message" }`).
