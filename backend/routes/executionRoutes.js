@@ -5,7 +5,12 @@ const {
   getExecutionById,
   listExecutionSteps,
   listExecutions,
+  streamExecutionEvents,
+  streamUserExecutions,
 } = require('../controllers/executionController');
+
+router.get('/stream', authMiddleware.streamAuthMiddleware, streamUserExecutions);
+router.get('/:id/stream', authMiddleware.streamAuthMiddleware, streamExecutionEvents);
 
 router.use(authMiddleware);
 

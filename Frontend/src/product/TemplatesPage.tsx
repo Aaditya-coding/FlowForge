@@ -16,9 +16,10 @@ import {
   X,
 } from "lucide-react";
 import { Link, useNavigate } from "react-router";
-import { getTemplates } from "../api/templates";
-import { saveWorkflow } from "../api/workflows";
-import type { NodeType, Template } from "../api/types";
+import { getExecutions } from "../api/executions";
+import { cloneTemplate, getRecommendedTemplates, getTemplates } from "../api/templates";
+import { getWorkflows } from "../api/workflows";
+import type { NodeType, Template, TemplateRecommendation } from "../api/types";
 import { AppPageHeader, EmptyState, ErrorState, LoadingState } from "./components";
 import { useApi } from "./useApi";
 
@@ -34,16 +35,28 @@ const categories = [
 
 export function TemplatesPage() {
   const navigate = useNavigate();
-  const resource = useApi(getTemplates, []);
+  const resource = useApi(async () => {
+    const [templates, workflows, executions] = await Promise.all([
+      getTemplates(),
+      getWorkflows().catch(() => []),
+      getExecutions().catch(() => []),
+    ]);
+    const recommendations = await getRecommendedTemplates(workflows, executions, templates).catch(
+      (): TemplateRecommendation[] => [],
+    );
+    return { templates, recommendations };
+  }, []);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState<(typeof categories)[number]>("All");
   const [phase, setPhase] = useState<"all" | "1" | "2" | "3">("all");
   const [preview, setPreview] = useState<Template | null>(null);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
+  const templatesList = resource.data?.templates ?? [];
+  const recommendations = resource.data?.recommendations ?? [];
   const filtered = useMemo(
     () =>
-      (resource.data ?? []).filter(
+      templatesList.filter(
         (template) =>
           (template.name.toLowerCase().includes(query.toLowerCase()) ||
             template.description.toLowerCase().includes(query.toLowerCase()) ||
@@ -51,43 +64,14 @@ export function TemplatesPage() {
           (category === "All" || template.category === category) &&
           (phase === "all" || template.phase === Number(phase)),
       ),
-    [category, phase, query, resource.data],
+    [category, phase, query, templatesList],
   );
 
   const useTemplate = async (template: Template) => {
     setCreating(true);
     setError("");
     try {
-      const stamp = Date.now();
-      const nodes = template.steps.map((step, index) => ({
-        id: `node_${stamp}_${index}`,
-        type: step.type,
-        label: step.label,
-        position: { x: 80 + index * 230, y: step.type === "condition" ? 130 : 180 },
-        config: templateNodeConfig(step.type),
-      }));
-      const edges = nodes.slice(1).map((node, index) => {
-        const isCondition = template.steps[index].type === "condition";
-        return {
-          id: `edge_${stamp}_${index}`,
-          source: nodes[index].id,
-          target: node.id,
-          ...(isCondition ? { sourceHandle: "true", condition: "True" } : {}),
-        };
-      });
-      const workflow = await saveWorkflow(
-        {
-          id: `wf_${stamp}`,
-          name: template.name,
-          description: template.description,
-          status: "draft",
-          nodes,
-          edges,
-          trigger: template.trigger,
-          updatedAt: new Date().toISOString(),
-        },
-        true,
-      );
+      const workflow = await cloneTemplate(template.id, template);
       navigate(`/app/workflows/${workflow.id}`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not create this draft.");
@@ -138,11 +122,39 @@ export function TemplatesPage() {
         </div>
       </section>
       {error && <div className="product-inline-error">{error}</div>}
+      {recommendations.length > 0 && (
+        <section className="template-recommendations" aria-label="Recommended templates">
+          <header>
+            <Sparkles size={14} />
+            <strong>Recommended for you</strong>
+            <small>Based on your workflows and execution history</small>
+          </header>
+          <div>
+            {recommendations.map((rec) => {
+              const target = templatesList.find((t) => t.id === rec.templateId);
+              if (!target) return null;
+              return (
+                <button
+                  type="button"
+                  key={rec.templateId}
+                  onClick={() => setPreview(target)}
+                >
+                  <div>
+                    <strong>{rec.name}</strong>
+                    <small>{Math.round(rec.score * 100)}% match</small>
+                  </div>
+                  <span>{rec.reason}</span>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
       {resource.loading ? (
         <LoadingState label="Loading sample templates…" />
       ) : resource.error ? (
         <ErrorState message={resource.error} retry={resource.reload} />
-      ) : !resource.data?.length ? (
+      ) : !templatesList.length ? (
         <EmptyState
           title="No templates available."
           text="Sample starting points will appear here when they are ready."
@@ -395,11 +407,4 @@ function TemplateNodeIcon({ type }: { type: NodeType }) {
               ? Play
               : MousePointerClick;
   return <Icon size={14} />;
-}
-
-function templateNodeConfig(type: NodeType) {
-  if (type === "api") return { method: "GET", url: "" };
-  if (type === "condition") return { expression: "Configure this condition" };
-  if (type === "agent") return { prompt: "Configure AI instructions" };
-  return {};
 }

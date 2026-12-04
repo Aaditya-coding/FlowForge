@@ -47,6 +47,16 @@ export function writeUserStorage<T>(scope: string, value: T): void {
   }
 }
 
+export class ApiRequestError extends Error {
+  status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiRequestError";
+    this.status = status;
+  }
+}
+
 export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${BASE_URL}${path}`, {
     ...init,
@@ -65,7 +75,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
     } catch {
       // Ignore JSON parse errors on empty error responses
     }
-    throw new Error(errorMessage);
+    throw new ApiRequestError(errorMessage, response.status);
   }
 
   return response.json() as Promise<T>;

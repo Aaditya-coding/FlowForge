@@ -132,9 +132,17 @@ test("didEdgeConnectionChange detects node and handle updates accurately", () =>
 });
 
 import {
+  buildConditionGroupSummary,
   buildJsonataExpression,
+  computeMiniCanvasPositions,
+  getSwitchBranchHandles,
   getUpstreamVariableOptions,
 } from "../src/product/workflowCanvasUtils.ts";
+import {
+  describeCronExpression,
+  getNextCronRuns,
+  isValidCronExpression as isValidUiCron,
+} from "../src/product/cronUtils.ts";
 
 test("buildJsonataExpression generates valid JSONata strings for condition rules", () => {
   assert.equal(buildJsonataExpression("payload.status", "equals", "ready"), "payload.status = 'ready'");
@@ -164,4 +172,68 @@ test("getUpstreamVariableOptions suggests variables from upstream nodes", () => 
   assert.ok(options.some((o) => o.path === "steps.a1.status"));
   assert.ok(options.some((o) => o.path === "steps.a1.data"));
   assert.ok(!options.some((o) => o.path.includes("s1")));
+});
+
+test("computeMiniCanvasPositions keeps negative and wide coordinates within mini-canvas bounds", () => {
+  const positions = computeMiniCanvasPositions([
+    { id: "n1", position: { x: -400, y: -240 } },
+    { id: "n2", position: { x: 480, y: 360 } },
+    { id: "n3", position: { x: 40, y: 60 } },
+  ]);
+
+  for (const pos of positions.values()) {
+    assert.ok(pos.x >= 110 && pos.x <= 890, `x out of bounds: ${pos.x}`);
+    assert.ok(pos.y >= 44 && pos.y <= 166, `y out of bounds: ${pos.y}`);
+  }
+  assert.deepEqual(positions.get("n1"), { x: 110, y: 44 });
+  assert.deepEqual(positions.get("n2"), { x: 890, y: 166 });
+  assert.deepEqual(positions.get("n3"), { x: 500, y: 105 });
+
+  const single = computeMiniCanvasPositions([{ id: "only", position: { x: -999, y: 999 } }]);
+  assert.deepEqual(single.get("only"), { x: 500, y: 105 });
+  assert.equal(computeMiniCanvasPositions([]).size, 0);
+});
+
+test("getSwitchBranchHandles, condition summary, and cron utilities handle A2 & A3 configs", () => {
+  const switchConfig = {
+    mode: "switch",
+    cases: [
+      { id: "c1", handle: "case_vip", label: "VIP Customers" },
+      { id: "c2", handle: "case_eu", label: "EU Region" },
+    ],
+  };
+
+  assert.deepEqual(getSwitchBranchHandles(switchConfig), [
+    { id: "case_vip", label: "VIP Customers" },
+    { id: "case_eu", label: "EU Region" },
+    { id: "default", label: "Default" },
+  ]);
+  assert.equal(formatEdgeConditionLabel("case_vip", switchConfig), "VIP Customers");
+
+  const summary = buildConditionGroupSummary({
+    combinator: "or",
+    rules: [
+      {
+        combinator: "and",
+        rules: [
+          { field: "payload.tier", operator: "equals", value: "enterprise" },
+          { field: "payload.amount", operator: "greater_than", value: "100" },
+        ],
+      },
+      { field: "trigger.data.vip", operator: "exists" },
+    ],
+  });
+  assert.equal(
+    summary,
+    "(payload.tier equals enterprise AND payload.amount greater_than 100) OR trigger.data.vip exists",
+  );
+
+  assert.equal(isValidUiCron("0 9 * * 1"), true);
+  assert.equal(isValidUiCron("invalid"), false);
+  assert.equal(describeCronExpression("0 9 * * 1"), "Every Monday at 9:00 AM");
+  assert.equal(describeCronExpression("0 9 * * 1-5"), "Every weekday at 9:00 AM");
+
+  const nextRuns = getNextCronRuns("0 9 * * 1", 5, "UTC", new Date("2026-12-04T00:00:00Z"));
+  assert.equal(nextRuns.length, 5);
+  assert.ok(nextRuns[0].iso.endsWith("T09:00:00.000Z"));
 });

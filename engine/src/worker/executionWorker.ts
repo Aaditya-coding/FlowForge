@@ -1,5 +1,9 @@
 import { Worker, type ConnectionOptions } from "bullmq";
 import {
+  RedisPubSubExecutionEventEmitter,
+  type ExecutionEventEmitter,
+} from "../events/executionEvents";
+import {
   HttpBackendReporter,
   runWorkflowDag,
   type ExecutionReporter,
@@ -30,6 +34,7 @@ export function parseRedisConnection(
 export interface ExecutionWorkerOptions {
   redisUrl?: string;
   reporter?: ExecutionReporter;
+  eventEmitter?: ExecutionEventEmitter;
 }
 
 /**
@@ -37,10 +42,15 @@ export interface ExecutionWorkerOptions {
  */
 export async function processExecutionJob(
   jobData: WorkflowExecutionJob,
-  reporter: ExecutionReporter = new HttpBackendReporter()
+  reporter: ExecutionReporter = new HttpBackendReporter(),
+  eventEmitter?: ExecutionEventEmitter
 ) {
   try {
-    return await runWorkflowDag(jobData, { reporter });
+    return await runWorkflowDag(jobData, {
+      reporter,
+      eventEmitter,
+      actionOptions: { useBackendConnector: true },
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Execution engine failed.";
     await reporter.reportCompletion(jobData.executionId, {
@@ -62,9 +72,12 @@ export async function processExecutionJob(
  */
 export function startExecutionWorker(options: ExecutionWorkerOptions = {}): Worker<WorkflowExecutionJob> {
   const reporter = options.reporter ?? new HttpBackendReporter();
+  const eventEmitter =
+    options.eventEmitter ?? new RedisPubSubExecutionEventEmitter(options.redisUrl);
+
   const worker = new Worker<WorkflowExecutionJob>(
     EXECUTION_QUEUE_NAME,
-    async (job) => processExecutionJob(job.data, reporter),
+    async (job) => processExecutionJob(job.data, reporter, eventEmitter),
     {
       connection: parseRedisConnection(options.redisUrl),
       concurrency: 4,
@@ -77,6 +90,10 @@ export function startExecutionWorker(options: ExecutionWorkerOptions = {}): Work
 
   worker.on("failed", (job, err) => {
     console.error(`[engine] Execution ${job?.data?.executionId ?? job?.id} failed:`, err.message);
+  });
+
+  worker.on("closed", () => {
+    void eventEmitter.close?.();
   });
 
   return worker;

@@ -28,7 +28,14 @@ import { Link, useNavigate } from "react-router";
 import { getAnalytics } from "../api/analytics";
 import { getExecutions } from "../api/executions";
 import { getTemplates } from "../api/templates";
-import { deleteWorkflow, getWorkflows, runWorkflow, saveWorkflow } from "../api/workflows";
+import {
+  deleteWorkflow,
+  duplicateWorkflow,
+  getWorkflows,
+  runWorkflow,
+  saveWorkflow,
+  updateWorkflowStatus,
+} from "../api/workflows";
 import type { Analytics, Execution, Template, Workflow, WorkflowStatus } from "../api/types";
 import {
   AppPageHeader,
@@ -120,7 +127,7 @@ export function DashboardPage() {
       workflows: workflows.map((item) => (item.id === workflow.id ? updated : item)),
     });
     try {
-      await saveWorkflow(updated);
+      await updateWorkflowStatus(workflow.id, updated.status, updated);
     } catch (reason) {
       resource.setData({ ...resource.data!, workflows });
       setToggleError(
@@ -443,7 +450,10 @@ export function WorkflowsPage() {
   const updateWorkflow = async (workflow: Workflow, changes: Partial<Workflow>) => {
     setActionError("");
     try {
-      const saved = await saveWorkflow({ ...workflow, ...changes });
+      const saved =
+        changes.status && Object.keys(changes).length === 1
+          ? await updateWorkflowStatus(workflow.id, changes.status, workflow)
+          : await saveWorkflow({ ...workflow, ...changes });
       resource.setData(
         (resource.data ?? []).map((item) => (item.id === workflow.id ? saved : item)),
       );
@@ -494,18 +504,14 @@ export function WorkflowsPage() {
   };
   const duplicate = async (workflow: Workflow) => {
     setMenuOpen("");
-    const copy = await saveWorkflow(
-      {
-        ...workflow,
-        id: `wf_${Date.now()}`,
-        name: `${workflow.name} copy`,
-        status: "draft",
-        updatedAt: new Date().toISOString(),
-      },
-      true,
-    );
-    resource.setData([copy, ...(resource.data ?? [])]);
-    setToast({ text: "Workflow duplicated as a draft." });
+    setActionError("");
+    try {
+      const copy = await duplicateWorkflow(workflow.id, workflow);
+      resource.setData([copy, ...(resource.data ?? [])]);
+      setToast({ text: "Workflow duplicated as a draft." });
+    } catch (reason) {
+      setActionError(reason instanceof Error ? reason.message : "Could not duplicate workflow.");
+    }
   };
   const pauseSelected = async () => {
     const workflows = (resource.data ?? []).filter((workflow) => selected.includes(workflow.id));
@@ -513,7 +519,7 @@ export function WorkflowsPage() {
     setActionError("");
     try {
       const saved = await Promise.all(
-        workflows.map((workflow) => saveWorkflow({ ...workflow, status: "paused" })),
+        workflows.map((workflow) => updateWorkflowStatus(workflow.id, "paused", workflow)),
       );
       const updates = new Map(saved.map((workflow) => [workflow.id, workflow]));
       resource.setData(
