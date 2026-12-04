@@ -72,7 +72,7 @@ function validateNodeConfigs(
       }
     }
 
-    if (node.type === "condition") {
+    if (node.type === "condition" && typeof config.strategy !== "string") {
       const expr = String(config.expression ?? config.field ?? "").trim();
       if (!expr) {
         issues.push({

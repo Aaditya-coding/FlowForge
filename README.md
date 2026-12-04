@@ -55,7 +55,9 @@ cd engine
 npm install
 npm run typecheck
 npm test
+npm run dev
 ```
+Runs the BullMQ execution worker (`flowforge-workflow-executions` queue) alongside TypeScript validation and Vitest tests.
 
 ## Backend ↔ Execution Engine Auth Contract
 
