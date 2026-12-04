@@ -1,5 +1,15 @@
 export {
+  CompositeExecutionEventEmitter,
+  InMemoryExecutionEventEmitter,
+  RedisPubSubExecutionEventEmitter,
+  type ExecutionEventEmitter,
+  type ExecutionMonitorEvent,
+  type ExecutionMonitorEventName,
+} from "./events/executionEvents";
+export {
+  computeBackoffDelayMs,
   HttpBackendReporter,
+  resolveNodeRetryPolicy,
   runWorkflowDag,
   type DagExecutionSummary,
   type DagStepRecord,
@@ -15,14 +25,22 @@ export {
   resolveActionKind,
   type ActionExecutorOptions,
   type ActionKind,
+  type HttpAuthConfig,
+  type HttpKeyValuePair,
 } from "./executors/actionExecutor";
 export {
   evaluateConditionNode,
+  evaluateConditionRuleGroup,
   type ConditionEvaluationResult,
   type ConditionOperator,
+  type ConditionRuleGroup,
+  type ConditionRuleNode,
+  type SwitchCaseDefinition,
 } from "./executors/conditionExecutor";
 export {
+  describeCronExpression,
   executeTriggerNode,
+  getNextCronRuns,
   isValidCronExpression,
   matchesCronExpression,
   resolveTriggerKind,

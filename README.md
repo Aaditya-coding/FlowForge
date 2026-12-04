@@ -59,6 +59,16 @@ npm run dev
 ```
 Runs the BullMQ execution worker (`flowforge-workflow-executions` queue) alongside TypeScript validation and Vitest tests.
 
+### AI Integration (`ai/`)
+```powershell
+cd ai
+npm install
+npm run typecheck
+npm run build
+npm test
+```
+Requires `GEMINI_API_KEY` and `CHROMA_URL=http://localhost:8002` in `.env` (or `ai/.env`) for live Gemini template ranking; deterministic heuristic ranking runs cleanly offline as fallback.
+
 ## Backend ↔ Execution Engine Auth Contract
 
 - Backend `users.id` is a PostgreSQL `SERIAL` integer (`backend/db/init.sql`) and JWT payloads sign `{ id, email }` (`backend/utils/tokenHelper.js`).

@@ -87,6 +87,96 @@ export type RegistrySnapshot = {
   conditionOperators: string[];
 };
 
+export type HttpKeyValueRow = {
+  key: string;
+  value: string;
+  enabled?: boolean;
+};
+
+export type HttpAuthConfig = {
+  type: "none" | "bearer" | "api_key" | "basic";
+  token?: string;
+  headerName?: string;
+  apiKeyLocation?: "header" | "query";
+  queryParamName?: string;
+  username?: string;
+  password?: string;
+};
+
+export type ConditionRuleNode = {
+  id?: string;
+  field?: string;
+  operator?: string;
+  value?: string;
+  expression?: string;
+};
+
+export type ConditionRuleGroup = {
+  combinator: "and" | "or";
+  rules: Array<ConditionRuleNode | ConditionRuleGroup>;
+};
+
+export type SwitchCaseRoute = {
+  id: string;
+  label: string;
+  handle: string;
+  field: string;
+  operator: string;
+  value: string;
+  expression?: string;
+};
+
+export type RetryPolicyConfig = {
+  maxRetries?: number;
+  maxAttempts?: number;
+  backoffStrategy?: "exponential" | "fixed" | "none";
+  backoff?: string;
+  retryDelayMs?: number;
+  retryOnErrors?: string;
+  retryOnFailure?: boolean;
+};
+
+export type WebhookEventRecord = {
+  id: string;
+  receivedAt: string;
+  method: string;
+  statusCode: number;
+  executionId?: string;
+  payload: unknown;
+};
+
+export type ApiConnectionTestResult = {
+  ok: boolean;
+  status: number;
+  durationMs: number;
+  data: unknown;
+  viaConnector?: boolean;
+  error?: string;
+};
+
+export type LiveExecutionEvent = {
+  event: string;
+  executionId: string;
+  workflowId: string;
+  nodeId?: string;
+  timestamp: string;
+  attempt?: number;
+  maxAttempts?: number;
+  durationMs?: number;
+  status?: ExecutionStatus;
+  input?: unknown;
+  output?: unknown;
+  error?: string;
+};
+
+export type TemplateRecommendation = {
+  templateId: string;
+  name: string;
+  score: number;
+  reason: string;
+  source: "gemini" | "heuristic";
+};
+
 export type Template = {
   id: string;
   name: string;
@@ -98,6 +188,8 @@ export type Template = {
   trigger: string;
   steps: { label: string; type: NodeType }[];
   connections: string[];
+  definition?: { nodes: Node[]; edges: Edge[] };
+  isPublic?: boolean;
 };
 
 export type Analytics = {

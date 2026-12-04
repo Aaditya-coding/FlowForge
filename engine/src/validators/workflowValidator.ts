@@ -73,12 +73,22 @@ function validateNodeConfigs(
     }
 
     if (node.type === "condition" && typeof config.strategy !== "string") {
+      const hasRuleGroup =
+        Boolean(config.ruleGroup) &&
+        typeof config.ruleGroup === "object" &&
+        Array.isArray((config.ruleGroup as { rules?: unknown[] }).rules) &&
+        ((config.ruleGroup as { rules?: unknown[] }).rules?.length ?? 0) > 0;
+      const hasSwitchCases =
+        (config.mode === "switch" || Array.isArray(config.cases)) &&
+        Array.isArray(config.cases) &&
+        config.cases.length > 0;
       const expr = String(config.expression ?? config.field ?? "").trim();
-      if (!expr) {
+
+      if (!expr && !hasRuleGroup && !hasSwitchCases) {
         issues.push({
           code: "MISSING_NODE_CONFIG",
           nodeId: node.id,
-          message: `Condition node '${node.label}' is missing an evaluation expression or field.`,
+          message: `Condition node '${node.label}' is missing an evaluation expression, rule group, or switch cases.`,
         });
       }
     }

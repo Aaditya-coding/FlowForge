@@ -1,4 +1,12 @@
-import type { Edge as ApiEdge, Node as ApiNode, NodeType, Position } from "../api/types";
+import type {
+  ConditionRuleGroup,
+  ConditionRuleNode,
+  Edge as ApiEdge,
+  Node as ApiNode,
+  NodeType,
+  Position,
+  SwitchCaseRoute,
+} from "../api/types";
 
 export const CANVAS_GRID_SIZE = 20;
 
@@ -43,11 +51,75 @@ export function snapPositionToGrid(
   };
 }
 
+export type BranchHandleSpec = {
+  id: string;
+  label: string;
+};
+
 /**
- * Formats a handle ID (e.g. "true" / "false") into an edge label for Condition branches.
+ * Extracts labeled output handles for Switch/Case and Boolean Condition nodes (A2).
  */
-export function formatEdgeConditionLabel(sourceHandle?: string | null): string | undefined {
+export function getSwitchBranchHandles(
+  config?: Record<string, unknown>,
+): BranchHandleSpec[] {
+  if (config && (config.mode === "switch" || Array.isArray(config.cases))) {
+    const rawCases = Array.isArray(config.cases) ? (config.cases as SwitchCaseRoute[]) : [];
+    const branchSpecs: BranchHandleSpec[] = rawCases.map((item, index) => ({
+      id: item.handle || item.id || `case_${index + 1}`,
+      label: item.label || `Case ${index + 1}`,
+    }));
+    const defaultHandle = String(config.defaultHandle ?? "default").trim() || "default";
+    branchSpecs.push({ id: defaultHandle, label: "Default" });
+    return branchSpecs;
+  }
+
+  return [
+    { id: "true", label: "True" },
+    { id: "false", label: "False" },
+  ];
+}
+
+/**
+ * Type guard narrowing nested AND/OR rule groups vs leaf rules.
+ */
+export function isConditionRuleGroup(
+  item: ConditionRuleNode | ConditionRuleGroup,
+): item is ConditionRuleGroup {
+  return "combinator" in item && Array.isArray(item.rules);
+}
+
+/**
+ * Summarizes a nested AND/OR rule group into concise human-readable text.
+ */
+export function buildConditionGroupSummary(group?: ConditionRuleGroup): string {
+  if (!group || !Array.isArray(group.rules) || group.rules.length === 0) {
+    return "Configure condition rules";
+  }
+  const joiner = group.combinator === "or" ? " OR " : " AND ";
+  const parts = group.rules.map((entry) => {
+    if (isConditionRuleGroup(entry)) {
+      return `(${buildConditionGroupSummary(entry)})`;
+    }
+    const field = entry.field || "field";
+    const op = entry.operator || "equals";
+    const val = entry.operator === "exists" ? "" : ` ${String(entry.value ?? "")}`;
+    return `${field} ${op}${val}`.trim();
+  });
+  return parts.join(joiner);
+}
+
+/**
+ * Formats a handle ID (e.g. "true", "false", or Switch case handles) into an edge label.
+ */
+export function formatEdgeConditionLabel(
+  sourceHandle?: string | null,
+  sourceConfig?: Record<string, unknown>,
+): string | undefined {
   if (!sourceHandle) return undefined;
+  if (sourceConfig && (sourceConfig.mode === "switch" || Array.isArray(sourceConfig.cases))) {
+    const match = getSwitchBranchHandles(sourceConfig).find((h) => h.id === sourceHandle);
+    if (match) return match.label;
+  }
   return sourceHandle.charAt(0).toUpperCase() + sourceHandle.slice(1);
 }
 
@@ -213,6 +285,8 @@ export function getUpstreamVariableOptions(
   }
 
   const options: VariableOption[] = [
+    { path: "trigger.data.event", label: "Webhook · event (trigger.data)" },
+    { path: "trigger.data.userId", label: "Webhook · userId (trigger.data)" },
     { path: "payload.status", label: "Trigger payload · status" },
     { path: "payload.amount", label: "Trigger payload · amount" },
     { path: "payload.priority", label: "Trigger payload · priority" },

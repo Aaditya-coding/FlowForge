@@ -1,3 +1,7 @@
+import {
+  type ExecutionEventEmitter,
+  type ExecutionMonitorEventName,
+} from "../events/executionEvents";
 import { executeActionNode, type ActionExecutorOptions } from "../executors/actionExecutor";
 import { evaluateConditionNode } from "../executors/conditionExecutor";
 import { executeTriggerNode } from "../executors/triggerExecutor";
@@ -22,6 +26,7 @@ export interface DagExecutionSummary {
   executionId: string;
   workflowId: string;
   status: "success" | "failed";
+  triggerType?: string;
   durationMs: number;
   output: Record<string, unknown>;
   error?: string;
@@ -45,7 +50,19 @@ export interface WorkflowExecutionJob {
 
 export interface RunDagOptions {
   reporter?: ExecutionReporter;
+  eventEmitter?: ExecutionEventEmitter;
   actionOptions?: ActionExecutorOptions;
+  allowDisabledWorkflow?: boolean;
+  sleepFn?: (ms: number) => Promise<void>;
+}
+
+type BackoffStrategy = "exponential" | "fixed" | "none";
+
+interface ResolvedRetryPolicy {
+  maxAttempts: number;
+  strategy: BackoffStrategy;
+  baseDelayMs: number;
+  errorPatterns: string[];
 }
 
 /**
@@ -103,16 +120,17 @@ export class HttpBackendReporter implements ExecutionReporter {
   }
 }
 
-function getEdgeBranchTag(edge: WorkflowEdge): "true" | "false" | null {
+function normalizeEdgeBranchTag(edge: WorkflowEdge): string | null {
   const raw = (edge.sourceHandle ?? edge.condition ?? "").trim().toLowerCase();
-  if (raw === "true" || raw === "yes") return "true";
-  if (raw === "false" || raw === "no") return "false";
-  return null;
+  if (!raw) return null;
+  if (raw === "yes") return "true";
+  if (raw === "no") return "false";
+  return raw;
 }
 
 function buildNodeInput(
   incomingEdges: WorkflowEdge[],
-  activeEdgeIds: Set<string>,
+  edgeOutcomes: Map<string, "active" | "skipped">,
   nodeOutputs: Map<string, Record<string, unknown>>,
   triggerPayload: Record<string, unknown>
 ): Record<string, unknown> {
@@ -120,28 +138,80 @@ function buildNodeInput(
     return { ...triggerPayload };
   }
 
-  const activeSources = incomingEdges.filter((edge) => activeEdgeIds.has(edge.id));
+  const activeSources = incomingEdges.filter((edge) => edgeOutcomes.get(edge.id) === "active");
   if (activeSources.length === 1) {
     return { ...(nodeOutputs.get(activeSources[0].source) ?? {}) };
   }
 
   const merged: Record<string, unknown> = {};
+  const branches: Record<string, unknown> = {};
   for (const edge of activeSources) {
     const parentOut = nodeOutputs.get(edge.source) ?? {};
     Object.assign(merged, parentOut);
+    branches[edge.source] = parentOut;
+  }
+  if (activeSources.length > 1) {
+    merged.branches = branches;
   }
   return merged;
 }
 
-function resolveMaxAttempts(node: WorkflowNode): number {
-  const configured = Number(node.config?.maxAttempts ?? 1);
-  if (!Number.isInteger(configured) || configured < 1) return 1;
-  return Math.min(configured, 5);
+export function resolveNodeRetryPolicy(node: WorkflowNode): ResolvedRetryPolicy {
+  const config = node.config ?? {};
+  const retryEnabled = config.retryOnFailure !== false;
+  const rawBackoff = String(config.backoffStrategy ?? config.backoff ?? "exponential").toLowerCase();
+  const strategy: BackoffStrategy = rawBackoff.includes("fixed")
+    ? "fixed"
+    : rawBackoff.includes("none")
+      ? "none"
+      : "exponential";
+  const rawDelay = Number(config.retryDelayMs ?? config.delayMs ?? 250);
+  const baseDelayMs = Number.isFinite(rawDelay) && rawDelay >= 0 ? Math.min(rawDelay, 30_000) : 250;
+
+  let errorPatterns: string[] = [];
+  if (Array.isArray(config.retryOnErrors)) {
+    errorPatterns = config.retryOnErrors.map((v) => String(v).trim()).filter(Boolean);
+  } else if (typeof config.retryOnErrors === "string") {
+    errorPatterns = config.retryOnErrors
+      .split(",")
+      .map((v) => v.trim())
+      .filter(Boolean);
+  }
+
+  let maxAttempts = 1;
+  if (retryEnabled && node.type !== "trigger" && node.type !== "condition") {
+    if (typeof config.maxRetries === "number" && Number.isFinite(config.maxRetries)) {
+      maxAttempts = 1 + Math.min(10, Math.max(0, Math.trunc(config.maxRetries)));
+    } else if (typeof config.maxAttempts === "number" && Number.isFinite(config.maxAttempts)) {
+      maxAttempts = Math.min(10, Math.max(1, Math.trunc(config.maxAttempts)));
+    }
+  }
+
+  return { maxAttempts, strategy, baseDelayMs, errorPatterns };
 }
 
+export function computeBackoffDelayMs(
+  strategy: BackoffStrategy,
+  baseDelayMs: number,
+  failedAttemptNumber: number
+): number {
+  if (strategy === "none" || baseDelayMs <= 0) return 0;
+  if (strategy === "fixed") return Math.round(baseDelayMs);
+  return Math.min(30_000, Math.round(baseDelayMs * 2 ** Math.max(0, failedAttemptNumber - 1)));
+}
+
+function shouldRetryForError(errorMessage: string, patterns: string[]): boolean {
+  if (patterns.length === 0) return true;
+  const lower = errorMessage.toLowerCase();
+  return patterns.some((pattern) => lower.includes(pattern.toLowerCase()));
+}
+
+const defaultSleep = (ms: number) =>
+  ms > 0 ? new Promise<void>((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
+
 /**
- * Traverses a validated workflow DAG top-to-bottom, evaluates B4 triggers/actions
- * and B5 conditions, logs step telemetry, and returns final execution summary.
+ * Executes a validated workflow DAG with parallel branch execution, branch merging (A2),
+ * real-time step/event emission (A5), exponential/fixed retries (A6), and disabled guards (A8).
  */
 export async function runWorkflowDag(
   job: WorkflowExecutionJob,
@@ -149,9 +219,48 @@ export async function runWorkflowDag(
 ): Promise<DagExecutionSummary> {
   const runStartMs = Date.now();
   const { workflow, executionId } = job;
+  const reporter = options.reporter;
+  const eventEmitter = options.eventEmitter;
+  const sleepFn = options.sleepFn ?? defaultSleep;
+
+  const emitEvent = async (
+    event: ExecutionMonitorEventName,
+    extra: Partial<Omit<Parameters<ExecutionEventEmitter["emit"]>[0], "event" | "executionId" | "workflowId" | "ownerId" | "timestamp">> = {}
+  ) => {
+    await eventEmitter?.emit({
+      event,
+      executionId,
+      workflowId: workflow.id,
+      ownerId: job.ownerId,
+      timestamp: new Date().toISOString(),
+      ...extra,
+    });
+  };
+
+  if (workflow.status === "paused" && !options.allowDisabledWorkflow) {
+    const disabledError = `Workflow '${workflow.name}' is disabled (paused) and cannot execute.`;
+    const summary: DagExecutionSummary = {
+      executionId,
+      workflowId: workflow.id,
+      status: "failed",
+      triggerType: job.triggerType,
+      durationMs: Date.now() - runStartMs,
+      output: {},
+      error: disabledError,
+      completedAt: new Date().toISOString(),
+      steps: [],
+    };
+    await reporter?.reportCompletion(executionId, summary);
+    await emitEvent("execution:completed", {
+      status: "failed",
+      durationMs: summary.durationMs,
+      error: disabledError,
+    });
+    return summary;
+  }
+
   const nodes = Array.isArray(workflow.nodes) ? workflow.nodes : [];
   const edges = Array.isArray(workflow.edges) ? workflow.edges : [];
-  const reporter = options.reporter;
   const triggerPayload = job.triggerPayload ?? {};
   const continueOnError = workflow.errorHandling === "Continue next step";
 
@@ -169,21 +278,43 @@ export async function runWorkflowDag(
     outgoingByNode.get(edge.source)?.push(edge);
   }
 
-  const activeEdgeIds = new Set<string>();
+  const edgeOutcomes = new Map<string, "active" | "skipped">();
   const nodeOutputs = new Map<string, Record<string, unknown>>();
   const stepRecords: DagStepRecord[] = [];
   let triggerSnapshot: Record<string, unknown> = { ...triggerPayload };
+  let resolvedTriggerType = job.triggerType;
   let haltedError: string | undefined;
   let anyStepFailed = false;
 
-  for (const nodeId of executionOrder) {
+  const isNodeReady = (nodeId: string): boolean => {
+    const incoming = incomingByNode.get(nodeId) ?? [];
+    if (incoming.length === 0) return true;
+
+    const node = nodeMap.get(nodeId)!;
+    const isFirstBranchJoin =
+      node.type === "condition" && node.config?.strategy === "Continue first completed branch";
+
+    if (isFirstBranchJoin) {
+      return (
+        incoming.some((edge) => edgeOutcomes.get(edge.id) === "active") ||
+        incoming.every((edge) => edgeOutcomes.has(edge.id))
+      );
+    }
+
+    return incoming.every((edge) => edgeOutcomes.has(edge.id));
+  };
+
+  const executeSingleNode = async (nodeId: string): Promise<void> => {
     const node = nodeMap.get(nodeId)!;
     const incoming = incomingByNode.get(nodeId) ?? [];
     const outgoing = outgoingByNode.get(nodeId) ?? [];
     const hasActiveIncoming =
-      incoming.length === 0 || incoming.some((edge) => activeEdgeIds.has(edge.id));
+      incoming.length === 0 || incoming.some((edge) => edgeOutcomes.get(edge.id) === "active");
 
     if (haltedError || !hasActiveIncoming) {
+      for (const edge of outgoing) {
+        edgeOutcomes.set(edge.id, "skipped");
+      }
       const skippedStep: DagStepRecord = {
         nodeId: node.id,
         status: "skipped",
@@ -200,11 +331,18 @@ export async function runWorkflowDag(
         completedAt: new Date().toISOString(),
       };
       stepRecords.push(skippedStep);
-      await reporter?.reportStep(executionId, skippedStep);
-      continue;
+      await Promise.all([
+        reporter?.reportStep(executionId, skippedStep),
+        emitEvent("node:skipped", {
+          nodeId: node.id,
+          status: "skipped",
+          output: skippedStep.output,
+        }),
+      ]);
+      return;
     }
 
-    const nodeInput = buildNodeInput(incoming, activeEdgeIds, nodeOutputs, triggerPayload);
+    const nodeInput = buildNodeInput(incoming, edgeOutcomes, nodeOutputs, triggerPayload);
     const context: Record<string, unknown> = {
       trigger: triggerSnapshot,
       payload: triggerPayload,
@@ -215,23 +353,30 @@ export async function runWorkflowDag(
     const stepStartMs = Date.now();
     const stepStartedAt = new Date(stepStartMs).toISOString();
 
-    await reporter?.reportStep(executionId, {
-      nodeId: node.id,
-      status: "running",
-      input: nodeInput,
-      output: null,
-      duration: 0,
-      retryCount: 0,
-      startedAt: stepStartedAt,
-    });
+    await Promise.all([
+      reporter?.reportStep(executionId, {
+        nodeId: node.id,
+        status: "running",
+        input: nodeInput,
+        output: null,
+        duration: 0,
+        retryCount: 0,
+        startedAt: stepStartedAt,
+      }),
+      emitEvent("node:started", {
+        nodeId: node.id,
+        status: "running",
+        input: nodeInput,
+      }),
+    ]);
 
-    const maxAttempts = node.type === "trigger" || node.type === "condition" ? 1 : resolveMaxAttempts(node);
+    const retryPolicy = resolveNodeRetryPolicy(node);
     let attempt = 0;
     let lastError: string | undefined;
     let output: Record<string, unknown> | undefined;
-    let activeBranch: "true" | "false" | null = null;
+    let matchedHandles: string[] = [];
 
-    while (attempt < maxAttempts) {
+    while (attempt < retryPolicy.maxAttempts) {
       attempt += 1;
       try {
         if (node.type === "trigger") {
@@ -240,13 +385,18 @@ export async function runWorkflowDag(
             triggerPayload,
           });
           triggerSnapshot = triggerOut;
+          if (!resolvedTriggerType) {
+            resolvedTriggerType = triggerOut.triggerType;
+          }
           output = triggerOut;
         } else if (node.type === "condition") {
           const evalResult = await evaluateConditionNode(node, context);
-          activeBranch = evalResult.branch;
+          matchedHandles = evalResult.matchedHandles;
           output = {
             matched: evalResult.matched,
             branch: evalResult.branch,
+            matchedHandles: evalResult.matchedHandles,
+            ...(evalResult.mode ? { mode: evalResult.mode } : {}),
             evaluatedValue: evalResult.evaluatedValue,
             ...(evalResult.expression ? { expression: evalResult.expression } : {}),
             ...(evalResult.field ? { field: evalResult.field, operator: evalResult.operator } : {}),
@@ -258,8 +408,19 @@ export async function runWorkflowDag(
         break;
       } catch (err) {
         lastError = err instanceof Error ? err.message : "Node execution failed";
-        if (attempt < maxAttempts) {
-          await reporter?.reportStep(executionId, {
+        const canRetry =
+          attempt < retryPolicy.maxAttempts &&
+          shouldRetryForError(lastError, retryPolicy.errorPatterns);
+        if (!canRetry) break;
+
+        const nextDelayMs = computeBackoffDelayMs(
+          retryPolicy.strategy,
+          retryPolicy.baseDelayMs,
+          attempt
+        );
+
+        await Promise.all([
+          reporter?.reportStep(executionId, {
             nodeId: node.id,
             status: "retrying",
             input: nodeInput,
@@ -268,8 +429,19 @@ export async function runWorkflowDag(
             duration: Date.now() - stepStartMs,
             retryCount: attempt,
             startedAt: stepStartedAt,
-          });
-        }
+          }),
+          emitEvent("node:retrying", {
+            nodeId: node.id,
+            status: "retrying",
+            attempt,
+            maxAttempts: retryPolicy.maxAttempts,
+            nextDelayMs,
+            input: nodeInput,
+            error: lastError,
+          }),
+        ]);
+
+        await sleepFn(nextDelayMs);
       }
     }
 
@@ -278,6 +450,9 @@ export async function runWorkflowDag(
 
     if (lastError !== undefined) {
       anyStepFailed = true;
+      for (const edge of outgoing) {
+        edgeOutcomes.set(edge.id, "skipped");
+      }
       const failedStep: DagStepRecord = {
         nodeId: node.id,
         status: "failed",
@@ -290,24 +465,40 @@ export async function runWorkflowDag(
         completedAt,
       };
       stepRecords.push(failedStep);
-      await reporter?.reportStep(executionId, failedStep);
+      await Promise.all([
+        reporter?.reportStep(executionId, failedStep),
+        emitEvent("node:failed", {
+          nodeId: node.id,
+          status: "failed",
+          attempt,
+          maxAttempts: retryPolicy.maxAttempts,
+          durationMs: duration,
+          input: nodeInput,
+          error: lastError,
+        }),
+      ]);
       if (!continueOnError) {
         haltedError = lastError;
       }
-      continue;
+      return;
     }
 
     const finalOutput = output ?? {};
     nodeOutputs.set(node.id, finalOutput);
 
-    for (const edge of outgoing) {
-      if (node.type === "condition" && activeBranch) {
-        const tag = getEdgeBranchTag(edge);
-        if (tag === null || tag === activeBranch) {
-          activeEdgeIds.add(edge.id);
+    if (node.type === "condition" && matchedHandles.length > 0) {
+      const normalizedMatched = new Set(matchedHandles.map((h) => h.toLowerCase()));
+      for (const edge of outgoing) {
+        const tag = normalizeEdgeBranchTag(edge);
+        if (tag === null || normalizedMatched.has(tag)) {
+          edgeOutcomes.set(edge.id, "active");
+        } else {
+          edgeOutcomes.set(edge.id, "skipped");
         }
-      } else {
-        activeEdgeIds.add(edge.id);
+      }
+    } else {
+      for (const edge of outgoing) {
+        edgeOutcomes.set(edge.id, "active");
       }
     }
 
@@ -322,7 +513,39 @@ export async function runWorkflowDag(
       completedAt,
     };
     stepRecords.push(successStep);
-    await reporter?.reportStep(executionId, successStep);
+    await Promise.all([
+      reporter?.reportStep(executionId, successStep),
+      emitEvent("node:completed", {
+        nodeId: node.id,
+        status: "success",
+        attempt,
+        maxAttempts: retryPolicy.maxAttempts,
+        durationMs: duration,
+        input: nodeInput,
+        output: finalOutput,
+      }),
+    ]);
+  };
+
+  const pendingNodes = new Set<string>(executionOrder);
+  const inFlight = new Map<string, Promise<void>>();
+
+  const launchReadyNodes = () => {
+    for (const nodeId of executionOrder) {
+      if (!pendingNodes.has(nodeId) || inFlight.has(nodeId)) continue;
+      if (!isNodeReady(nodeId)) continue;
+      pendingNodes.delete(nodeId);
+      const task = executeSingleNode(nodeId).finally(() => {
+        inFlight.delete(nodeId);
+      });
+      inFlight.set(nodeId, task);
+    }
+  };
+
+  launchReadyNodes();
+  while (inFlight.size > 0) {
+    await Promise.race(inFlight.values());
+    launchReadyNodes();
   }
 
   const finalStatus: "success" | "failed" = anyStepFailed ? "failed" : "success";
@@ -330,6 +553,7 @@ export async function runWorkflowDag(
     executionId,
     workflowId: workflow.id,
     status: finalStatus,
+    ...(resolvedTriggerType ? { triggerType: resolvedTriggerType } : {}),
     durationMs: Date.now() - runStartMs,
     output: Object.fromEntries(nodeOutputs.entries()),
     ...(anyStepFailed ? { error: haltedError || "One or more workflow steps failed." } : {}),
@@ -337,6 +561,14 @@ export async function runWorkflowDag(
     steps: stepRecords,
   };
 
-  await reporter?.reportCompletion(executionId, summary);
+  await Promise.all([
+    reporter?.reportCompletion(executionId, summary),
+    emitEvent("execution:completed", {
+      status: finalStatus,
+      durationMs: summary.durationMs,
+      output: summary.output,
+      ...(summary.error ? { error: summary.error } : {}),
+    }),
+  ]);
   return summary;
 }
