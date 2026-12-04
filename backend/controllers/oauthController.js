@@ -348,7 +348,11 @@ const handleOAuthCallback = async (req, res) => {
   const safeRedirect = resolveFrontendRedirect(decodedState.redirect);
 
   if (req.query.error) {
-    const providerMessage = String(req.query.error_description || req.query.error);
+    const rawError = String(req.query.error_description || req.query.error);
+    const providerMessage =
+      req.query.error === 'access_denied'
+        ? 'Sign-in was canceled before completion.'
+        : rawError;
     return res.redirect(appendQueryError(safeRedirect, providerMessage));
   }
 

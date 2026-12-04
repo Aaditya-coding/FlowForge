@@ -218,6 +218,18 @@ test('Google and GitHub OAuth start & callback issue a valid JWT and reject unsa
         assert.equal(users.length, 1);
         const jwtFromGh = new URLSearchParams(ghLocation.hash.replace(/^#/, '')).get('oauth_token');
         assert.ok(jwtFromGh);
+
+        // 3. Canceled OAuth prompt redirects cleanly with friendly error message
+        const deniedRes = await fetch(
+          `${baseUrl}/auth/oauth/google/callback?error=access_denied&state=${encodeURIComponent(googleState)}`,
+          { redirect: 'manual' },
+        );
+        assert.equal(deniedRes.status, 302);
+        const deniedLocation = new URL(deniedRes.headers.get('location'));
+        assert.equal(
+          deniedLocation.searchParams.get('oauth_error'),
+          'Sign-in was canceled before completion.',
+        );
       },
     );
   } finally {
