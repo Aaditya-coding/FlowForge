@@ -1,7 +1,10 @@
 const db = require('../config/db');
+const jsonata = require('jsonata');
+const { CONDITION_OPERATORS } = require('../config/registry');
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VALID_STATUSES = new Set(['draft', 'active', 'paused']);
+const VALID_CONDITION_OPERATORS = new Set(CONDITION_OPERATORS);
 const WORKFLOW_COLUMNS =
   'id, user_id, name, description, status, trigger_type, schedule, error_handling, nodes, edges, created_at, updated_at';
 
@@ -57,6 +60,67 @@ const findOwnedWorkflow = async (id, userId, res) => {
 const isPlainObject = (value) => Boolean(value && typeof value === 'object' && !Array.isArray(value));
 
 /**
+ * Validates B5 condition node syntax (structured rules and JSONata expression) on save.
+ */
+const validateConditionNodeConfig = (node) => {
+  if (node.type !== 'condition') return { valid: true };
+
+  const config = isPlainObject(node.config) ? node.config : {};
+  if (config.strategy !== undefined || Object.keys(config).length === 0) {
+    return { valid: true };
+  }
+
+  const hasOperator = config.operator !== undefined;
+  const hasField = config.field !== undefined;
+
+  if (hasOperator) {
+    if (typeof config.operator !== 'string' || !VALID_CONDITION_OPERATORS.has(config.operator)) {
+      return {
+        error: `Condition node '${node.id}' uses unsupported operator '${config.operator}'.`,
+      };
+    }
+  }
+
+  if (hasField && (typeof config.field !== 'string' || config.field.trim().length === 0)) {
+    return {
+      error: `Condition node '${node.id}' requires a non-empty variable field path.`,
+    };
+  }
+
+  if (hasOperator && !hasField) {
+    return {
+      error: `Condition node '${node.id}' requires a variable field when an operator is selected.`,
+    };
+  }
+
+  if (config.expression !== undefined) {
+    if (typeof config.expression !== 'string') {
+      return { error: `Condition expression on node '${node.id}' must be a string.` };
+    }
+    const trimmed = config.expression.trim();
+    if (!trimmed) {
+      if (!hasField || !hasOperator) {
+        return {
+          error: `Condition node '${node.id}' must include a non-empty expression or structured rule.`,
+        };
+      }
+      return { valid: true };
+    }
+    try {
+      jsonata(trimmed);
+    } catch (err) {
+      return {
+        error: `Invalid condition syntax on node '${node.id}': ${
+          err instanceof Error ? err.message : 'Syntax error'
+        }`,
+      };
+    }
+  }
+
+  return { valid: true };
+};
+
+/**
  * Validates and normalizes workflow nodes so every node persists valid numeric (x, y) layout coordinates.
  */
 const validateNodesLayout = (nodes) => {
@@ -80,6 +144,11 @@ const validateNodesLayout = (nodes) => {
       return {
         error: 'Each node must include a valid position with numeric x and y coordinates.',
       };
+    }
+
+    const conditionValidation = validateConditionNodeConfig(node);
+    if (conditionValidation.error) {
+      return { error: conditionValidation.error };
     }
 
     sanitizedNodes.push({
@@ -342,4 +411,8 @@ module.exports = {
   createWorkflow,
   updateWorkflow,
   deleteWorkflow,
+  findOwnedWorkflow,
+  mapWorkflowRow,
+  UUID_REGEX,
+  WORKFLOW_COLUMNS,
 };
