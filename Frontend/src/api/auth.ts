@@ -1,5 +1,12 @@
-import { apiRequest, setAuthToken } from "./client";
+import { BASE_URL, apiRequest, setAuthToken } from "./client";
 import type { AuthResult } from "./types";
+
+export type OAuthProvider = "google" | "github";
+
+export type OAuthProvidersStatus = {
+  google: boolean;
+  github: boolean;
+};
 
 interface BackendAuthResponse {
   message?: string;
@@ -91,4 +98,34 @@ export async function forgotPassword(email: string): Promise<{ message: string }
     method: "POST",
     body: JSON.stringify({ email }),
   });
+}
+
+export async function getAuthProviders(): Promise<OAuthProvidersStatus> {
+  try {
+    const data = await apiRequest<{ providers: OAuthProvidersStatus }>("/auth/providers");
+    return {
+      google: Boolean(data.providers?.google),
+      github: Boolean(data.providers?.github),
+    };
+  } catch {
+    return { google: false, github: false };
+  }
+}
+
+export async function completeOAuthSession(token: string): Promise<AuthResult> {
+  setAuthToken(token);
+  try {
+    const user = await getMe();
+    return { token, user };
+  } catch (error) {
+    setAuthToken(null);
+    throw error;
+  }
+}
+
+export function startOAuthLogin(provider: OAuthProvider, returnPath = "/login"): void {
+  const redirect = `${window.location.origin}${returnPath}`;
+  window.location.assign(
+    `${BASE_URL}/auth/oauth/${provider}?redirect=${encodeURIComponent(redirect)}`,
+  );
 }

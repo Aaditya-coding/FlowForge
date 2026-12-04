@@ -3,10 +3,8 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  Code2,
   Eye,
   EyeOff,
-  Globe2,
   LoaderCircle,
   Mail,
 } from "lucide-react";
@@ -14,6 +12,7 @@ import { Link, useLocation, useNavigate } from "react-router";
 import { forgotPassword } from "./api/auth";
 import { WorkflowCanvas } from "./components";
 import { DocumentMetadata } from "./metadata";
+import { OAuthProviders } from "./OAuthProviders";
 import { useAuth } from "./product/AuthContext";
 
 export default function LoginPage() {
@@ -25,7 +24,6 @@ export default function LoginPage() {
   const [errors, setErrors] = useState<{ email?: string; password?: string }>({});
   const [loading, setLoading] = useState(false);
   const [resetSent, setResetSent] = useState(false);
-  const [providerNotice, setProviderNotice] = useState("");
   const emailRef = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
   const location = useLocation();
@@ -86,9 +84,6 @@ export default function LoginPage() {
     setErrors({});
     setResetSent(false);
     window.setTimeout(() => emailRef.current?.focus(), 0);
-  };
-  const showProviderNotice = (provider: string) => {
-    setProviderNotice(`${provider} sign-in is a UI demo and is not connected.`);
   };
 
   return (
@@ -183,32 +178,7 @@ export default function LoginPage() {
                     )}
                   </button>
                 </form>
-                <div className="auth-divider">
-                  <span>or</span>
-                </div>
-                <div className="provider-buttons">
-                  <button
-                    className="button button-secondary"
-                    type="button"
-                    onClick={() => showProviderNotice("Google")}
-                  >
-                    <Globe2 size={16} />
-                    Continue with Google
-                  </button>
-                  <button
-                    className="button button-secondary"
-                    type="button"
-                    onClick={() => showProviderNotice("GitHub")}
-                  >
-                    <Code2 size={16} />
-                    Continue with GitHub
-                  </button>
-                </div>
-                {providerNotice && (
-                  <p className="provider-notice" role="status">
-                    {providerNotice}
-                  </p>
-                )}
+                <OAuthProviders returnPath="/login" redirectTo={redirectTo} />
                 <p className="auth-switch">
                   New to FlowForge? <Link to="/signup">Create an account</Link>
                 </p>
@@ -296,7 +266,7 @@ export default function LoginPage() {
           <div className="auth-micro-links">
             <Link to="/legal/privacy">Privacy</Link>
             <Link to="/legal/terms">Terms</Link>
-            <span>Hackathon prototype</span>
+            <span>FlowForge Workspace</span>
           </div>
         </div>
       </section>
@@ -313,14 +283,14 @@ export default function LoginPage() {
             <br />
             Your workflows kept running.
           </h2>
-          <p>Example workflow preview</p>
+          <p>Visual workflow workspace</p>
         </div>
         <div className="auth-canvas">
           <div className="auth-canvas-bar">
             <span />
             <span />
             <span />
-            <b>Support triage · Example run</b>
+            <b>Support triage · Workflow preview</b>
           </div>
           <WorkflowCanvas compact />
         </div>
