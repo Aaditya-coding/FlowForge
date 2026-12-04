@@ -1,12 +1,19 @@
 import type { AuthUser } from "./types";
 
-export const BASE_URL = import.meta.env.VITE_API_URL || "http://localhost:5000";
+export const BASE_URL = (import.meta.env.VITE_API_URL || "http://localhost:5000").replace(
+  /\/+$/,
+  "",
+);
 
 let authToken: string | null = null;
 let activeUser: AuthUser | null = null;
 
 export function setAuthToken(token: string | null) {
   authToken = token;
+}
+
+export function getAuthToken(): string | null {
+  return authToken;
 }
 
 export function setActiveUser(user: AuthUser | null) {

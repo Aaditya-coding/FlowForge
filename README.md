@@ -80,3 +80,8 @@ Requires `GEMINI_API_KEY` and `CHROMA_URL=http://localhost:8002` in `.env` (or `
 - `main`: Release-ready branch.
 - `dev`: Integration branch (all feature and fix PRs target `dev`).
 - Create feature/fix branches off `dev` (e.g., `feat/...` or `fix/...`), test locally, and open a PR into `dev`.
+
+## Deployment (Render + Vercel + UptimeRobot)
+
+- **Backend + Execution Engine + PostgreSQL + Redis (`render.yaml`):** Deploy as a Render Blueprint (`npm run build:render` / `npm run start:render`). Idempotent DB schema bootstrap runs automatically on boot and exposes `GET /health` for Render health checks and UptimeRobot keep-alive pings.
+- **Frontend (`Frontend/vercel.json`):** Import the repository in Vercel with **Root Directory** set to `Frontend`, build command `npm run build`, output directory `dist`, and environment variable `VITE_API_URL` pointing to your Render service URL (`https://<your-render-service>.onrender.com`).

@@ -18,12 +18,14 @@ export function parseRedisConnection(
   try {
     const parsed = new URL(redisUrl);
     const dbSegment = parsed.pathname ? Number(parsed.pathname.slice(1)) : 0;
+    const isTls = parsed.protocol === "rediss:";
     return {
       host: parsed.hostname || "localhost",
       port: Number(parsed.port || 6379),
       ...(parsed.password ? { password: decodeURIComponent(parsed.password) } : {}),
       ...(parsed.username ? { username: decodeURIComponent(parsed.username) } : {}),
       ...(Number.isInteger(dbSegment) && dbSegment > 0 ? { db: dbSegment } : {}),
+      ...(isTls ? { tls: { rejectUnauthorized: false } } : {}),
       maxRetriesPerRequest: null,
     };
   } catch {
