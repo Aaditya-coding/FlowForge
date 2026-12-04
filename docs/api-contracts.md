@@ -124,6 +124,27 @@
 
 ---
 
+## 6. List Configured OAuth Providers
+* **Endpoint:** `GET /auth/providers`
+* **Auth Required:** No
+
+**Success Response (`200 OK`):**
+```json
+{
+  "providers": {
+    "google": false,
+    "github": false
+  }
+}
+```
+
+## 7. OAuth Sign-In & Callback
+* **Start:** `GET /auth/oauth/:provider?redirect=<frontend_url>` (`google` | `github`)
+* **Callback:** `GET /auth/oauth/:provider/callback?code=...&state=...`
+* Redirects back to the validated frontend `/login` or `/signup` page with `#oauth_token=<jwt_token>` on success or `?oauth_error=<message>` on error.
+
+---
+
 # FlowForge API Contracts — Workflows (`/workflows`)
 
 **Base URL:** `http://localhost:5000`

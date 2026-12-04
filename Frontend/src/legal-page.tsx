@@ -20,9 +20,8 @@ const privacySections: LegalSection[] = [
           information if the prototype becomes a production service.
         </p>
         <p>
-          FlowForge is currently a hackathon project by team sudo MakeUsWin. The front-end
-          demonstrations do not create working accounts, send contact messages, or store form
-          submissions.
+          FlowForge is a workflow automation project by team sudo MakeUsWin. Accounts, workflow
+          definitions, and execution runs are persisted to the configured backend database.
         </p>
       </>
     ),
@@ -151,9 +150,9 @@ const termsSections: LegalSection[] = [
     title: "Accounts",
     content: (
       <p>
-        A future service may require accurate account information and reasonable care of sign-in
-        credentials. The current login and signup pages are front-end mocks: credentials are not
-        authenticated or stored.
+        Using the workspace requires accurate account information and reasonable care of your
+        credentials. Account sign-in and registration are authenticated against FlowForge’s
+        backend database using hashed passwords and signed JWT sessions.
       </p>
     ),
   },

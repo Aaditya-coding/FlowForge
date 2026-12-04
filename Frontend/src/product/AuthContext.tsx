@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
+  completeOAuthSession,
   computeInitials,
   getMe,
   login as loginRequest,
@@ -13,6 +14,7 @@ type AuthContextValue = {
   isLoggedIn: boolean;
   user: AuthUser | null;
   login: (email: string, password: string, remember?: boolean) => Promise<void>;
+  loginWithToken: (token: string, remember?: boolean) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
   updateProfile: (name: string, email: string) => void;
   deleteCurrentAccount: () => void;
@@ -101,6 +103,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: session?.user ?? null,
       login: async (email, password, remember = false) => {
         const result = await loginRequest(email, password);
+        persistSession(result, remember);
+        setActiveUser(result.user);
+        setSession(result);
+      },
+      loginWithToken: async (token, remember = true) => {
+        const result = await completeOAuthSession(token);
         persistSession(result, remember);
         setActiveUser(result.user);
         setSession(result);

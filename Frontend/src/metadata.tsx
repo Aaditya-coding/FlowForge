@@ -59,46 +59,46 @@ const metadata: Record<string, { title: string; description: string }> = {
   "/contact": {
     title: "Contact — FlowForge",
     description:
-      "Use the front-end contact demo to share a question, product idea, or feedback with sudo MakeUsWin.",
+      "Share a question, product idea, or feedback with team sudo MakeUsWin.",
   },
   "/login": {
     title: "Sign In — FlowForge",
     description:
-      "Open the FlowForge mock sign-in experience and continue to the prototype workspace.",
+      "Sign in to your FlowForge workspace.",
   },
   "/signup": {
     title: "Create an Account — FlowForge",
     description:
-      "Try the FlowForge mock account creation experience and continue to the prototype workspace.",
+      "Create your FlowForge account and start building workflows.",
   },
   "/app": {
     title: "Dashboard — FlowForge",
     description:
-      "Monitor sample workflows, execution health, and operational signals in FlowForge.",
+      "Monitor workflows, execution health, and operational signals in FlowForge.",
   },
   "/app/workflows": {
     title: "Workflows — FlowForge",
-    description: "Browse and manage visible sample automations in the FlowForge workspace.",
+    description: "Browse and manage automations in your FlowForge workspace.",
   },
   "/app/workflows/new": {
     title: "New Workflow — FlowForge",
-    description: "Create a new sample workflow and open it in the visual builder.",
+    description: "Create a new workflow and open it in the visual builder.",
   },
   "/app/executions": {
     title: "Executions — FlowForge",
-    description: "Inspect sample workflow run history and recorded outcomes.",
+    description: "Inspect workflow run history and recorded outcomes.",
   },
   "/app/templates": {
     title: "Templates — FlowForge",
-    description: "Explore sample workflow patterns and reusable automation starting points.",
+    description: "Explore workflow templates and reusable automation starting points.",
   },
   "/app/analytics": {
     title: "Analytics — FlowForge",
-    description: "Review sample reliability, latency, and failure patterns across FlowForge.",
+    description: "Review reliability, latency, and execution metrics across FlowForge.",
   },
   "/app/settings": {
     title: "Settings — FlowForge",
-    description: "Manage front-end-only profile and notification preferences for FlowForge.",
+    description: "Manage your profile, API keys, connections, and notification preferences for FlowForge.",
   },
   "/legal": {
     title: "Legal — FlowForge",
@@ -136,19 +136,19 @@ export function DocumentMetadata() {
     if (!current && pathname.startsWith("/app/workflows/")) {
       current = {
         title: "Visual Workflow Builder — FlowForge",
-        description: "Build, save, and run a sample automation on the FlowForge visual canvas.",
+        description: "Build, save, and run an automation on the FlowForge visual canvas.",
       };
     }
     if (!current && pathname.startsWith("/app/executions/")) {
       current = {
         title: "Execution Detail — FlowForge",
-        description: "Trace the inputs, outputs, retries, and outcome of a sample FlowForge run.",
+        description: "Trace the inputs, outputs, retries, and outcome of a FlowForge run.",
       };
     }
     current ??= {
       title: "Page Not Found — FlowForge",
       description:
-        "This FlowForge route is not connected. Return home or browse the documentation.",
+        "This FlowForge route does not exist. Return home or browse the documentation.",
     };
     document.title = current.title;
     let description = document.querySelector<HTMLMetaElement>('meta[name="description"]');

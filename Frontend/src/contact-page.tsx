@@ -87,8 +87,8 @@ export default function ContactPage() {
       title: "Can I request a demo?",
       answer: (
         <p>
-          Choose “Demo request” in the form. The form is a front-end demo today, so no message is
-          actually delivered.
+          Choose “Demo request” in the form. Note that outbound email delivery is coming soon, so
+          messages from this page are previewed locally right now.
         </p>
       ),
     },
@@ -99,7 +99,7 @@ export default function ContactPage() {
       <PageHeader
         eyebrow="Contact"
         title="Talk to the team"
-        subtitle="Share a question, product idea, or piece of feedback with sudo MakeUsWin. This prototype form demonstrates the intended contact experience."
+        subtitle="Share a question, product idea, or piece of feedback with team sudo MakeUsWin."
         breadcrumb="Contact"
       />
       <Section className="contact-section" labelledby="contact-form-title">
@@ -110,11 +110,11 @@ export default function ContactPage() {
                 <span>
                   <Check size={23} />
                 </span>
-                <p className="eyebrow">Front-end demo complete</p>
+                <p className="eyebrow">Preview recorded</p>
                 <h2 id="contact-form-title" className="display">
                   Thanks, we’ll reply soon.
                 </h2>
-                <p>No message was sent or stored because this is a front-end-only prototype.</p>
+                <p>Direct email delivery is not connected on this server yet.</p>
                 <button
                   className="button button-secondary"
                   onClick={() => {
@@ -131,12 +131,12 @@ export default function ContactPage() {
               <>
                 <div className="contact-form-head">
                   <div>
-                    <p className="eyebrow">Front-end form demo</p>
+                    <p className="eyebrow">Contact preview</p>
                     <h2 id="contact-form-title" className="display">
                       What can we help with?
                     </h2>
                   </div>
-                  <span>No data is sent or stored</span>
+                  <span>Preview mode</span>
                 </div>
                 <form noValidate onSubmit={submit}>
                   <div className="contact-field-grid">
@@ -226,7 +226,7 @@ export default function ContactPage() {
                   >
                     {status === "loading" ? (
                       <>
-                        <LoaderCircle className="contact-spinner" size={16} /> Sending demo…
+                        <LoaderCircle className="contact-spinner" size={16} /> Sending…
                       </>
                     ) : (
                       <>

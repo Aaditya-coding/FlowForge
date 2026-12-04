@@ -274,12 +274,13 @@ export function BlogListingPage() {
           <div>
             <Mail size={21} />
             <span>
-              <p className="eyebrow">UI demo only</p>
+              <p className="eyebrow">Release updates</p>
               <h2 id="newsletter-title" className="display">
                 Notes when there’s something worth sharing.
               </h2>
               <p>
-                No mailing list is connected yet. This form does not send or store an email address.
+                Email digests are coming soon. Stay tuned for new release notes and engineering
+                updates.
               </p>
             </span>
           </div>
@@ -299,7 +300,7 @@ export function BlogListingPage() {
           </form>
           {submitted && (
             <p className="newsletter-status" role="status">
-              Demo complete—nothing was submitted or stored.
+              Preferences noted for this session. Email newsletter delivery is coming soon.
             </p>
           )}
         </div>
