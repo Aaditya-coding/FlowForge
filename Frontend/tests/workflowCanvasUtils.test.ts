@@ -4,6 +4,7 @@ import {
   CANVAS_GRID_SIZE,
   didEdgeConnectionChange,
   formatEdgeConditionLabel,
+  getNextNodePosition,
   isValidGraphConnection,
   resolveApiEdgeSourceHandle,
   snapPositionToGrid,
@@ -236,4 +237,15 @@ test("getSwitchBranchHandles, condition summary, and cron utilities handle A2 & 
   const nextRuns = getNextCronRuns("0 9 * * 1", 5, "UTC", new Date("2026-12-04T00:00:00Z"));
   assert.equal(nextRuns.length, 5);
   assert.ok(nextRuns[0].iso.endsWith("T09:00:00.000Z"));
+});
+
+test("getNextNodePosition places sequentially added nodes without overlapping", () => {
+  const first = getNextNodePosition([], true);
+  assert.deepEqual(first, { x: 140, y: 180 });
+
+  const second = getNextNodePosition([{ position: first }], true);
+  assert.ok(Math.abs(second.x - first.x) >= 220);
+
+  const third = getNextNodePosition([{ position: first }, { position: second }], true);
+  assert.ok(Math.abs(third.x - second.x) >= 220);
 });

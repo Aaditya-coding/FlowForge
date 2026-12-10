@@ -1306,7 +1306,7 @@ export function Footer() {
     ],
   ];
   return (
-    <footer>
+    <footer className="site-footer">
       <div className="container-shell footer-grid">
         <div className="footer-brand">
           <Link className="logo" to="/">

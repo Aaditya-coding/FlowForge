@@ -146,7 +146,11 @@ const scheduleQueueClient = {
     );
 
     cachedSchedulerWorker.on('error', (err) => {
-      console.error('[scheduler-worker] error:', err.message);
+      const detail =
+        err?.message ||
+        (Array.isArray(err?.errors) ? err.errors.map((e) => e.message).join('; ') : '') ||
+        String(err);
+      console.error('[scheduler-worker] error:', detail);
     });
 
     return cachedSchedulerWorker;

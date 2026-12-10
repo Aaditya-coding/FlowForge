@@ -2,6 +2,7 @@
 @import "tailwindcss";
 
 :root {
+  color-scheme: light;
   --bg: #faf7f2;
   --surface: #f3ede4;
   --card: #fdfbf7;
@@ -5641,7 +5642,7 @@
   transform: rotate(8deg);
   pointer-events: none;
 }
-footer {
+.site-footer {
   background: var(--dark);
   color: #f0e5da;
   padding: 70px 0 25px;
@@ -6843,7 +6844,7 @@ footer {
 }
 @media print {
   .nav-wrap,
-  footer,
+  .site-footer,
   .legal-toc,
   .legal-header-meta button {
     display: none !important;

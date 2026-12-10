@@ -51,6 +51,37 @@ export function snapPositionToGrid(
   };
 }
 
+/**
+ * Computes a non-overlapping canvas position when clicking to add a node from the palette.
+ */
+export function getNextNodePosition(
+  existingNodes: readonly { position: Position }[],
+  snapToGrid = true,
+): Position {
+  if (existingNodes.length === 0) {
+    return snapPositionToGrid({ x: 140, y: 180 }, snapToGrid);
+  }
+
+  const col = existingNodes.length % 4;
+  const row = Math.floor(existingNodes.length / 4);
+  let candidate: Position = {
+    x: 140 + col * 260,
+    y: 180 + row * 180,
+  };
+
+  for (let attempt = 0; attempt < 12; attempt += 1) {
+    const overlaps = existingNodes.some(
+      (node) =>
+        Math.abs(node.position.x - candidate.x) < 220 &&
+        Math.abs(node.position.y - candidate.y) < 110,
+    );
+    if (!overlaps) break;
+    candidate = { x: candidate.x + 260, y: candidate.y + (attempt % 2 === 1 ? 140 : 0) };
+  }
+
+  return snapPositionToGrid(candidate, snapToGrid);
+}
+
 export type BranchHandleSpec = {
   id: string;
   label: string;

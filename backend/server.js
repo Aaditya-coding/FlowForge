@@ -104,7 +104,11 @@ if (require.main === module) {
       scheduleQueueClient.startScheduleWorker(handleScheduledTick);
     })
     .catch((err) => {
-      console.error('[backend] Schema initialization warning:', err.message);
+      const detail =
+        err?.message ||
+        (Array.isArray(err?.errors) ? err.errors.map((e) => e.message).join('; ') : '') ||
+        String(err);
+      console.error('[backend] Schema initialization warning:', detail);
       scheduleQueueClient.startScheduleWorker(handleScheduledTick);
     });
 }
