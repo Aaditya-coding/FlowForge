@@ -3,7 +3,13 @@ import {
   type ExecutionMonitorEventName,
 } from "../events/executionEvents";
 import { executeActionNode, type ActionExecutorOptions } from "../executors/actionExecutor";
+import type { AgentExecutorOptions } from "../executors/agentExecutor";
 import { evaluateConditionNode } from "../executors/conditionExecutor";
+import {
+  resolveErrorRecoveryInstruction,
+  resolveRecoveryStrategy,
+  type RecoveryClientOptions,
+} from "../executors/errorRecovery";
 import { executeTriggerNode } from "../executors/triggerExecutor";
 import type { WorkflowDefinition, WorkflowEdge, WorkflowNode } from "../types/workflow";
 import { assertValidWorkflowGraph } from "../validators/workflowValidator";
@@ -20,6 +26,23 @@ export interface DagStepRecord {
   retryCount: number;
   startedAt: string;
   completedAt?: string;
+  recoveryAttempted?: boolean;
+  recoveryAction?: string;
+  diagnosis?: string;
+}
+
+export interface ExecutionTelemetry {
+  startedAt: string;
+  completedAt: string;
+  durationMs: number;
+  memoryUsageBytes: number;
+  peakMemoryRssBytes: number;
+  nodeCount: number;
+  edgeCount: number;
+  executedNodeCount: number;
+  skippedNodeCount: number;
+  retryCount: number;
+  errorCount: number;
 }
 
 export interface DagExecutionSummary {
@@ -27,7 +50,14 @@ export interface DagExecutionSummary {
   workflowId: string;
   status: "success" | "failed";
   triggerType?: string;
+  startedAt?: string;
   durationMs: number;
+  nodeCount?: number;
+  edgeCount?: number;
+  retryCount?: number;
+  errorCount?: number;
+  memoryUsageBytes?: number;
+  metrics?: ExecutionTelemetry;
   output: Record<string, unknown>;
   error?: string;
   completedAt: string;
@@ -46,12 +76,16 @@ export interface WorkflowExecutionJob {
   triggerType?: string;
   triggerPayload?: Record<string, unknown>;
   workflow: WorkflowDefinition;
+  agentsById?: Record<string, WorkflowNode>;
 }
 
 export interface RunDagOptions {
   reporter?: ExecutionReporter;
   eventEmitter?: ExecutionEventEmitter;
   actionOptions?: ActionExecutorOptions;
+  agentOptions?: AgentExecutorOptions;
+  recoveryOptions?: RecoveryClientOptions;
+  agentsById?: Record<string, WorkflowNode>;
   allowDisabledWorkflow?: boolean;
   sleepFn?: (ms: number) => Promise<void>;
 }
@@ -209,15 +243,70 @@ function shouldRetryForError(errorMessage: string, patterns: string[]): boolean 
 const defaultSleep = (ms: number) =>
   ms > 0 ? new Promise<void>((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 
+function buildAgentsIndex(
+  nodes: WorkflowNode[],
+  extraAgents?: Record<string, WorkflowNode>,
+  jobAgents?: Record<string, WorkflowNode>
+): Record<string, WorkflowNode> {
+  const index: Record<string, WorkflowNode> = {};
+  for (const node of nodes) {
+    if (node.type === "agent") {
+      index[node.id] = node;
+      const customId = typeof node.config?.agentId === "string" ? node.config.agentId.trim() : "";
+      if (customId) index[customId] = node;
+    }
+  }
+  if (extraAgents) Object.assign(index, extraAgents);
+  if (jobAgents) Object.assign(index, jobAgents);
+  return index;
+}
+
+function buildExecutionMetrics(params: {
+  startedAt: string;
+  completedAt: string;
+  durationMs: number;
+  nodesCount: number;
+  edgesCount: number;
+  steps: DagStepRecord[];
+  errorCount: number;
+}): ExecutionTelemetry {
+  const mem = process.memoryUsage();
+  let executedNodeCount = 0;
+  let skippedNodeCount = 0;
+  let retryCount = 0;
+
+  for (const step of params.steps) {
+    retryCount += step.retryCount;
+    if (step.status === "skipped") skippedNodeCount += 1;
+    else executedNodeCount += 1;
+  }
+
+  return {
+    startedAt: params.startedAt,
+    completedAt: params.completedAt,
+    durationMs: params.durationMs,
+    memoryUsageBytes: mem.heapUsed,
+    peakMemoryRssBytes: mem.rss,
+    nodeCount: params.nodesCount,
+    edgeCount: params.edgesCount,
+    executedNodeCount,
+    skippedNodeCount,
+    retryCount,
+    errorCount: params.errorCount,
+  };
+}
+
 /**
  * Executes a validated workflow DAG with parallel branch execution, branch merging (A2),
- * real-time step/event emission (A5), exponential/fixed retries (A6), and disabled guards (A8).
+ * real-time step/event emission (A5), retries (A6), ReAct & multi-agent orchestration (M2-M4),
+ * intelligent error recovery (M5), and execution analytics telemetry (M7).
  */
 export async function runWorkflowDag(
   job: WorkflowExecutionJob,
   options: RunDagOptions = {}
 ): Promise<DagExecutionSummary> {
   const runStartMs = Date.now();
+  const runStartedAt = new Date(runStartMs).toISOString();
   const { workflow, executionId } = job;
   const reporter = options.reporter;
   const eventEmitter = options.eventEmitter;
@@ -239,15 +328,33 @@ export async function runWorkflowDag(
 
   if (workflow.status === "paused" && !options.allowDisabledWorkflow) {
     const disabledError = `Workflow '${workflow.name}' is disabled (paused) and cannot execute.`;
+    const completedAt = new Date().toISOString();
+    const durationMs = Date.now() - runStartMs;
+    const metrics = buildExecutionMetrics({
+      startedAt: runStartedAt,
+      completedAt,
+      durationMs,
+      nodesCount: Array.isArray(workflow.nodes) ? workflow.nodes.length : 0,
+      edgesCount: Array.isArray(workflow.edges) ? workflow.edges.length : 0,
+      steps: [],
+      errorCount: 1,
+    });
     const summary: DagExecutionSummary = {
       executionId,
       workflowId: workflow.id,
       status: "failed",
       triggerType: job.triggerType,
-      durationMs: Date.now() - runStartMs,
+      startedAt: runStartedAt,
+      durationMs,
+      nodeCount: metrics.nodeCount,
+      edgeCount: metrics.edgeCount,
+      retryCount: 0,
+      errorCount: 1,
+      memoryUsageBytes: metrics.memoryUsageBytes,
+      metrics,
       output: {},
       error: disabledError,
-      completedAt: new Date().toISOString(),
+      completedAt,
       steps: [],
     };
     await reporter?.reportCompletion(executionId, summary);
@@ -263,6 +370,24 @@ export async function runWorkflowDag(
   const edges = Array.isArray(workflow.edges) ? workflow.edges : [];
   const triggerPayload = job.triggerPayload ?? {};
   const continueOnError = workflow.errorHandling === "Continue next step";
+
+  const agentsIndex = buildAgentsIndex(nodes, options.agentsById, job.agentsById);
+  const resolvedActionOptions: ActionExecutorOptions = {
+    ...(options.actionOptions ?? {}),
+    agentOptions: {
+      ...(options.actionOptions?.agentOptions ?? {}),
+      ...(options.agentOptions ?? {}),
+      executionId,
+      workflowId: workflow.id,
+      ownerId: job.ownerId,
+      ...(eventEmitter ? { eventEmitter } : {}),
+      agentsById: {
+        ...(options.actionOptions?.agentOptions?.agentsById ?? {}),
+        ...(options.agentOptions?.agentsById ?? {}),
+        ...agentsIndex,
+      },
+    },
+  };
 
   const executionOrder = assertValidWorkflowGraph({ nodes, edges });
   const nodeMap = new Map(nodes.map((node) => [node.id, node]));
@@ -285,6 +410,7 @@ export async function runWorkflowDag(
   let resolvedTriggerType = job.triggerType;
   let haltedError: string | undefined;
   let anyStepFailed = false;
+  let errorCount = 0;
 
   const isNodeReady = (nodeId: string): boolean => {
     const incoming = incomingByNode.get(nodeId) ?? [];
@@ -402,11 +528,12 @@ export async function runWorkflowDag(
             ...(evalResult.field ? { field: evalResult.field, operator: evalResult.operator } : {}),
           };
         } else {
-          output = await executeActionNode(node, context, options.actionOptions);
+          output = await executeActionNode(node, context, resolvedActionOptions);
         }
         lastError = undefined;
         break;
       } catch (err) {
+        errorCount += 1;
         lastError = err instanceof Error ? err.message : "Node execution failed";
         const canRetry =
           attempt < retryPolicy.maxAttempts &&
@@ -445,6 +572,134 @@ export async function runWorkflowDag(
       }
     }
 
+    let recoveryMeta: { recoveryAttempted?: boolean; recoveryAction?: string; diagnosis?: string } = {};
+    let recoveredViaSkip = false;
+    let recoveredViaFallbackBranch = false;
+
+    if (lastError !== undefined && node.type !== "trigger" && resolveRecoveryStrategy(node) !== "none") {
+      await emitEvent("node:recovering", {
+        nodeId: node.id,
+        status: "running",
+        error: lastError,
+      });
+
+      const instruction = await resolveErrorRecoveryInstruction(
+        {
+          executionId,
+          workflowId: workflow.id,
+          ownerId: job.ownerId,
+          node,
+          input: nodeInput,
+          errorMessage: lastError,
+        },
+        {
+          ...(options.recoveryOptions ?? {}),
+          ...(options.actionOptions?.fetchImpl ? { fetchImpl: options.actionOptions.fetchImpl } : {}),
+        }
+      );
+
+      recoveryMeta = {
+        recoveryAttempted: true,
+        recoveryAction: instruction.action,
+        diagnosis: instruction.diagnosis,
+      };
+
+      if (instruction.action === "skip") {
+        recoveredViaSkip = true;
+        output = {
+          skipped: true,
+          recovered: true,
+          recoveryAction: "skip",
+          diagnosis: instruction.diagnosis,
+          reason: instruction.reason ?? lastError,
+        };
+        lastError = undefined;
+        await emitEvent("node:recovered", {
+          nodeId: node.id,
+          status: "skipped",
+          recoveryAction: "skip",
+          diagnosis: instruction.diagnosis,
+          output,
+        });
+      } else if (instruction.action === "fallback_branch") {
+        recoveredViaFallbackBranch = true;
+        output = {
+          recovered: true,
+          recoveryAction: "fallback_branch",
+          diagnosis: instruction.diagnosis,
+          originalError: lastError,
+        };
+        lastError = undefined;
+        await emitEvent("node:recovered", {
+          nodeId: node.id,
+          status: "success",
+          recoveryAction: "fallback_branch",
+          diagnosis: instruction.diagnosis,
+          output,
+        });
+      } else if (instruction.action === "modify_input" || instruction.action === "alternative_api") {
+        try {
+          const recoveredNode: WorkflowNode = {
+            ...node,
+            ...(instruction.alternativeNode ?? {}),
+            config: {
+              ...(node.config ?? {}),
+              ...(instruction.alternativeNode?.config ?? {}),
+              ...(instruction.patchedConfig ?? {}),
+            },
+          };
+          const patchedInput = {
+            ...nodeInput,
+            ...(instruction.patchedInput ?? {}),
+          };
+          const patchedContext: Record<string, unknown> = {
+            ...context,
+            input: patchedInput,
+          };
+
+          if (recoveredNode.type === "condition") {
+            const evalResult = await evaluateConditionNode(recoveredNode, patchedContext);
+            matchedHandles = evalResult.matchedHandles;
+            output = {
+              matched: evalResult.matched,
+              branch: evalResult.branch,
+              matchedHandles: evalResult.matchedHandles,
+              recovered: true,
+              recoveryAction: instruction.action,
+              diagnosis: instruction.diagnosis,
+            };
+          } else {
+            const recoveredOutput = await executeActionNode(
+              recoveredNode,
+              patchedContext,
+              resolvedActionOptions
+            );
+            output = {
+              ...recoveredOutput,
+              recovered: true,
+              recoveryAction: instruction.action,
+              diagnosis: instruction.diagnosis,
+            };
+          }
+
+          lastError = undefined;
+          await emitEvent("node:recovered", {
+            nodeId: node.id,
+            status: "success",
+            recoveryAction: instruction.action,
+            diagnosis: instruction.diagnosis,
+            output,
+          });
+        } catch (recoveryErr) {
+          errorCount += 1;
+          lastError =
+            recoveryErr instanceof Error
+              ? `${lastError} (Recovery failed: ${recoveryErr.message})`
+              : `${lastError} (Recovery failed)`;
+        }
+      }
+    }
+
     const duration = Date.now() - stepStartMs;
     const completedAt = new Date().toISOString();
 
@@ -463,6 +718,7 @@ export async function runWorkflowDag(
         retryCount: Math.max(0, attempt - 1),
         startedAt: stepStartedAt,
         completedAt,
+        ...recoveryMeta,
       };
       stepRecords.push(failedStep);
       await Promise.all([
@@ -475,6 +731,8 @@ export async function runWorkflowDag(
           durationMs: duration,
           input: nodeInput,
           error: lastError,
+          ...(recoveryMeta.recoveryAction ? { recoveryAction: recoveryMeta.recoveryAction } : {}),
+          ...(recoveryMeta.diagnosis ? { diagnosis: recoveryMeta.diagnosis } : {}),
         }),
       ]);
       if (!continueOnError) {
@@ -486,7 +744,18 @@ export async function runWorkflowDag(
     const finalOutput = output ?? {};
     nodeOutputs.set(node.id, finalOutput);
 
-    if (node.type === "condition" && matchedHandles.length > 0) {
+    if (recoveredViaFallbackBranch) {
+      const hasFallbackEdges = outgoing.some(
+        (edge) => normalizeEdgeBranchTag(edge) === "fallback"
+      );
+      for (const edge of outgoing) {
+        const tag = normalizeEdgeBranchTag(edge);
+        edgeOutcomes.set(
+          edge.id,
+          hasFallbackEdges ? (tag === "fallback" ? "active" : "skipped") : "active"
+        );
+      }
+    } else if (node.type === "condition" && matchedHandles.length > 0) {
       const normalizedMatched = new Set(matchedHandles.map((h) => h.toLowerCase()));
       for (const edge of outgoing) {
         const tag = normalizeEdgeBranchTag(edge);
@@ -502,27 +771,31 @@ export async function runWorkflowDag(
       }
     }
 
-    const successStep: DagStepRecord = {
+    const stepStatus: StepExecutionStatus = recoveredViaSkip ? "skipped" : "success";
+    const completedStep: DagStepRecord = {
       nodeId: node.id,
-      status: "success",
+      status: stepStatus,
       input: nodeInput,
       output: finalOutput,
       duration,
       retryCount: Math.max(0, attempt - 1),
       startedAt: stepStartedAt,
       completedAt,
+      ...recoveryMeta,
     };
-    stepRecords.push(successStep);
+    stepRecords.push(completedStep);
     await Promise.all([
-      reporter?.reportStep(executionId, successStep),
-      emitEvent("node:completed", {
+      reporter?.reportStep(executionId, completedStep),
+      emitEvent(recoveredViaSkip ? "node:skipped" : "node:completed", {
         nodeId: node.id,
-        status: "success",
+        status: stepStatus,
         attempt,
         maxAttempts: retryPolicy.maxAttempts,
         durationMs: duration,
         input: nodeInput,
         output: finalOutput,
+        ...(recoveryMeta.recoveryAction ? { recoveryAction: recoveryMeta.recoveryAction } : {}),
+        ...(recoveryMeta.diagnosis ? { diagnosis: recoveryMeta.diagnosis } : {}),
       }),
     ]);
   };
@@ -549,15 +822,34 @@ export async function runWorkflowDag(
   }
 
   const finalStatus: "success" | "failed" = anyStepFailed ? "failed" : "success";
+  const completedAt = new Date().toISOString();
+  const durationMs = Date.now() - runStartMs;
+  const metrics = buildExecutionMetrics({
+    startedAt: runStartedAt,
+    completedAt,
+    durationMs,
+    nodesCount: nodes.length,
+    edgesCount: edges.length,
+    steps: stepRecords,
+    errorCount,
+  });
+
   const summary: DagExecutionSummary = {
     executionId,
     workflowId: workflow.id,
     status: finalStatus,
     ...(resolvedTriggerType ? { triggerType: resolvedTriggerType } : {}),
-    durationMs: Date.now() - runStartMs,
+    startedAt: runStartedAt,
+    durationMs,
+    nodeCount: metrics.nodeCount,
+    edgeCount: metrics.edgeCount,
+    retryCount: metrics.retryCount,
+    errorCount: metrics.errorCount,
+    memoryUsageBytes: metrics.memoryUsageBytes,
+    metrics,
     output: Object.fromEntries(nodeOutputs.entries()),
     ...(anyStepFailed ? { error: haltedError || "One or more workflow steps failed." } : {}),
-    completedAt: new Date().toISOString(),
+    completedAt,
     steps: stepRecords,
   };
 

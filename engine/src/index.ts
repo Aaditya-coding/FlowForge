@@ -1,4 +1,10 @@
 export {
+  analyzeWorkflowDag,
+  type DagAnalysisResult,
+  type NodeBottleneckMetric,
+  type ParallelBranchOpportunity,
+} from "./analyzer/dagAnalyzer";
+export {
   CompositeExecutionEventEmitter,
   InMemoryExecutionEventEmitter,
   RedisPubSubExecutionEventEmitter,
@@ -14,6 +20,7 @@ export {
   type DagExecutionSummary,
   type DagStepRecord,
   type ExecutionReporter,
+  type ExecutionTelemetry,
   type RunDagOptions,
   type StepExecutionStatus,
   type WorkflowExecutionJob,
@@ -28,6 +35,32 @@ export {
   type HttpAuthConfig,
   type HttpKeyValuePair,
 } from "./executors/actionExecutor";
+export {
+  checkDecisionConstraints,
+  executeAgentNode,
+  type AgentConversationMessage,
+  type AgentDecisionInput,
+  type AgentDecisionLog,
+  type AgentDecisionProvider,
+  type AgentExecutorOptions,
+  type AgentMessageRecord,
+  type AgentStepDecision,
+  type AgentToolRunner,
+  type AgentToolSpec,
+  type ConstraintCheckResult,
+  type DecisionConstraintRule,
+  type DecisionConstraintRuleObject,
+} from "./executors/agentExecutor";
+export {
+  resolveErrorRecoveryInstruction,
+  resolveRecoveryStrategy,
+  type ErrorRecoveryContext,
+  type ErrorRecoveryProvider,
+  type RecoveryActionType,
+  type RecoveryClientOptions,
+  type RecoveryInstruction,
+  type RecoveryStrategy,
+} from "./executors/errorRecovery";
 export {
   evaluateConditionNode,
   evaluateConditionRuleGroup,
@@ -82,7 +115,9 @@ export type {
 } from "./types/workflow";
 export {
   assertValidWorkflowGraph,
+  validateWorkflow,
   validateWorkflowGraph,
+  type ValidateWorkflowOptions,
   type WorkflowGraphInput,
 } from "./validators/workflowValidator";
 export {

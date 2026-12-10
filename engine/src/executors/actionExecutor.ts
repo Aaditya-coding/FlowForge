@@ -1,4 +1,5 @@
 import type { WorkflowNode } from "../types/workflow";
+import { executeAgentNode, type AgentExecutorOptions } from "./agentExecutor";
 
 export interface HttpKeyValuePair {
   key: string;
@@ -24,6 +25,7 @@ export interface ActionExecutorOptions {
   connectorUrl?: string;
   useBackendConnector?: boolean;
   internalSecret?: string;
+  agentOptions?: AgentExecutorOptions;
 }
 
 export type ActionKind = "api" | "email" | "slack" | "database" | "delay" | "agent";
@@ -486,9 +488,12 @@ export async function executeActionNode(
     };
   }
 
-  return {
-    completed: true,
-    note: "AI node pass-through",
-    input: context.input ?? null,
-  };
+  return executeAgentNode(node, context, {
+    ...options.agentOptions,
+    fetchImpl,
+    internalSecret: options.internalSecret ?? options.agentOptions?.internalSecret,
+    toolRunner:
+      options.agentOptions?.toolRunner ??
+      ((toolNode, toolContext) => executeActionNode(toolNode, toolContext, options)),
+  });
 }

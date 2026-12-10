@@ -6,6 +6,11 @@ export type ExecutionMonitorEventName =
   | "node:failed"
   | "node:retrying"
   | "node:skipped"
+  | "node:recovering"
+  | "node:recovered"
+  | "agent:decision"
+  | "agent:message"
+  | "agent:deadlock"
   | "execution:completed";
 
 export interface ExecutionMonitorEvent {
@@ -23,6 +28,14 @@ export interface ExecutionMonitorEvent {
   input?: unknown;
   output?: unknown;
   error?: string;
+  toolChosen?: string;
+  reasoning?: string;
+  blockedByConstraint?: string;
+  senderAgentId?: string;
+  receiverAgentId?: string;
+  task?: string;
+  recoveryAction?: string;
+  diagnosis?: string;
 }
 
 export interface ExecutionEventEmitter {

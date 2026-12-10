@@ -56,7 +56,8 @@ function collectValidNodes(
 
 function validateNodeConfigs(
   nodes: WorkflowNode[],
-  issues: WorkflowValidationIssue[]
+  issues: WorkflowValidationIssue[],
+  strict = false
 ): void {
   for (const node of nodes) {
     const config = node.config ?? {};
@@ -90,6 +91,48 @@ function validateNodeConfigs(
           nodeId: node.id,
           message: `Condition node '${node.label}' is missing an evaluation expression, rule group, or switch cases.`,
         });
+      }
+    }
+
+    if (strict && node.type === "agent") {
+      const hasPrompt =
+        Boolean(String(config.instructions ?? config.prompt ?? config.goal ?? "").trim()) ||
+        Boolean(String(config.agentId ?? "").trim());
+      if (!hasPrompt) {
+        issues.push({
+          code: "MISSING_NODE_CONFIG",
+          nodeId: node.id,
+          message: `Agent node '${node.label}' requires instructions, a goal prompt, or an agentId.`,
+        });
+      }
+    }
+
+    if (strict && node.type === "action") {
+      const label = node.label.toLowerCase();
+      if (label.includes("email")) {
+        if (!String(config.to ?? "").trim() || !String(config.subject ?? "").trim()) {
+          issues.push({
+            code: "MISSING_NODE_CONFIG",
+            nodeId: node.id,
+            message: `Email node '${node.label}' requires 'to' and 'subject' fields.`,
+          });
+        }
+      } else if (label.includes("slack")) {
+        if (!String(config.channel ?? "").trim() && !String(config.webhookUrl ?? "").trim()) {
+          issues.push({
+            code: "MISSING_NODE_CONFIG",
+            nodeId: node.id,
+            message: `Slack node '${node.label}' requires 'channel' or 'webhookUrl'.`,
+          });
+        }
+      } else if (label.includes("database") || label.includes("sheet")) {
+        if (!String(config.destination ?? "").trim()) {
+          issues.push({
+            code: "MISSING_NODE_CONFIG",
+            nodeId: node.id,
+            message: `Database node '${node.label}' requires a 'destination' field.`,
+          });
+        }
       }
     }
   }
@@ -187,12 +230,17 @@ function topologicalSort(
   };
 }
 
+export interface ValidateWorkflowOptions {
+  strict?: boolean;
+}
+
 /**
  * Validates a FlowForge workflow graph for trigger presence, valid endpoints,
  * connectivity, required node configuration, and acyclic execution order.
  */
 export function validateWorkflowGraph(
-  graph: WorkflowGraphInput
+  graph: WorkflowGraphInput,
+  options: ValidateWorkflowOptions = {}
 ): WorkflowValidationResult {
   const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
   const edges = Array.isArray(graph.edges) ? graph.edges : [];
@@ -208,7 +256,7 @@ export function validateWorkflowGraph(
     });
   }
 
-  validateNodeConfigs(uniqueNodes, issues);
+  validateNodeConfigs(uniqueNodes, issues, Boolean(options.strict));
   const topology = buildTopology(nodeMap, edges, issues);
 
   if (uniqueNodes.length > 1) {
@@ -236,6 +284,20 @@ export function validateWorkflowGraph(
     issues,
     executionOrder: issues.length === 0 ? executionOrder : [],
   };
+}
+
+/**
+ * M1 public validator entry point supporting raw graph `{ nodes, edges }` or `{ workflow: ... }`.
+ */
+export function validateWorkflow(
+  workflowOrGraph: WorkflowGraphInput | { workflow: WorkflowGraphInput },
+  options: ValidateWorkflowOptions = { strict: true }
+): WorkflowValidationResult {
+  const graph =
+    "workflow" in workflowOrGraph && workflowOrGraph.workflow
+      ? workflowOrGraph.workflow
+      : (workflowOrGraph as WorkflowGraphInput);
+  return validateWorkflowGraph(graph, options);
 }
 
 /**
