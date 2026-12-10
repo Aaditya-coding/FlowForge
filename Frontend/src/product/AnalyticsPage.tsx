@@ -131,7 +131,7 @@ export function AnalyticsPage() {
       <AppPageHeader
         eyebrow="Phase 3 · AI & Analytics"
         title="Analytics"
-        description="Understand reliability, latency, and resource patterns across every sample workflow."
+        description="Understand reliability, latency, and resource patterns across your workflows."
       />
       <section className="analytics-controls" aria-label="Analytics filters">
         <div>

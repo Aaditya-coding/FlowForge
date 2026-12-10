@@ -261,7 +261,7 @@ export function ExecutionDetailPage() {
           <p>
             {failedStep
               ? `Add a retry with exponential backoff to ${nodeName(workflow, failedStep.nodeId)} and validate its input before the request.`
-              : "Consider adding retry policies to external calls before moving this sample workflow into production."}
+              : "Consider adding retry policies to external calls before running this workflow in production."}
           </p>
         </div>
         <Link to={`/app/workflows/${workflow.id}`}>

@@ -104,6 +104,7 @@ import {
   CANVAS_GRID_SIZE,
   didEdgeConnectionChange,
   formatEdgeConditionLabel,
+  getNextNodePosition,
   getSwitchBranchHandles,
   getUpstreamVariableOptions,
   isValidGraphConnection,
@@ -618,10 +619,7 @@ function WorkflowBuilderInner({ isNew }: { isNew: boolean }) {
         .find((entry) => entry.type === type);
       if (!item) return;
 
-      const basePosition = position ?? {
-        x: 180 + nodesRef.current.length * 40,
-        y: 120 + nodesRef.current.length * 20,
-      };
+      const basePosition = position ?? getNextNodePosition(nodesRef.current, snapToGrid);
       const next: CanvasNode = {
         id: `node_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         type: "workflowNode",

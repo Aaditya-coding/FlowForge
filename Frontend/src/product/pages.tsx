@@ -982,7 +982,7 @@ function WorkflowLibraryCard({
         </div>
       </dl>
       <footer>
-        <span>Sample workflow</span>
+        <span>Saved workflow</span>
         <button onClick={onOpen}>
           Open <ArrowRight size={14} />
         </button>
@@ -1062,20 +1062,28 @@ function WorkflowMenu({
   return (
     <div className="workflow-menu-wrap">
       <button
+        type="button"
         className="workflow-kebab"
         aria-label={`Actions for ${workflow.name}`}
         aria-expanded={open}
-        onClick={onToggle}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggle();
+        }}
       >
         <MoreHorizontal size={17} />
       </button>
       {open && (
-        <div className="workflow-action-menu">
+        <div className="workflow-action-menu" onClick={(event) => event.stopPropagation()}>
           {actions.map(({ action, label, icon: Icon, danger }) => (
             <button
+              type="button"
               className={danger ? "danger" : ""}
               key={action}
-              onClick={() => onAction(action)}
+              onClick={(event) => {
+                event.stopPropagation();
+                onAction(action);
+              }}
             >
               <Icon size={14} />
               {label}
